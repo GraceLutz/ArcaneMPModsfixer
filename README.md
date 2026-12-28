@@ -12,16 +12,17 @@ ApplyModConfig returned Error_ModStageFailed (3) staging required mod(s)
 
 ## Használat
 
-1. Zárd be a játékot és az ArcaneMP-t, majd indítsd el a programot.
-2. A program megkeresi a játékot (Steam, Epic, Xbox, bármelyik meghajtón) és az ArcaneMP-t. Ha valamelyiket nem találja, add meg a mappáját a **Tallózás** gombbal.
-3. Nyomd meg az **Automatikus javítás** gombot. A program előbb kiírja, mit fog csinálni, és rákérdez.
-4. Indítsd el az ArcaneMP-t, és csatlakozz a szerverre.
+1. Indítsd el a programot. Magától megkeresi a játékot (Steam, Epic, Xbox, bármelyik meghajtón) és az ArcaneMP-t. Ha valamelyiket nem találja, add meg a mappáját a **Tallózás** gombbal.
+2. Nyomd meg az **Automatikus javítás** gombot.
+3. Válaszd ki, hol jött a hiba:
+   - **Az ArcaneMP szerveren:** a program kijavítja a modokat, és elindítja az ArcaneMP-t.
+   - **Az alapjátékban (sztori):** félreteszi a modokat, elindítja a játékot, és kilépés után visszateszi őket. Addig hagyd nyitva a programot.
 
-Ha ezután is hibát kapsz, nyomd meg újra a gombot: ilyenkor a program a teljes javítást ajánlja fel.
+Ha a szerveren ezután is hibát kapsz, nyomd meg újra a gombot: ilyenkor a program a teljes javítást ajánlja fel.
 
 ## Mit csinál?
 
-### Automatikus javítás
+### Automatikus javítás: szerver
 
 Az `Error_ModStageFailed` hibánál a modok letöltődnek, de nem kerülnek be a játékba. A program kiolvassa az `ArcaneMP.log` fájlból a hiányzó modokat, és bemásolja őket innen:
 
@@ -43,19 +44,17 @@ Közben létrehozza a `Mods` mappát, ha nincs, és leveszi az írásvédettség
 2. Létrehozza a `Phoenix\Mods` mappát.
 3. Eltávolítja a `Hogwarts Legacy` mappát a Dokumentumok mappából. Ebben vannak a letöltött modok is, ezért az ArcaneMP újra letölti őket.
 4. Leveszi az írásvédettséget a játék mappájáról.
-5. Elindítja az alapjátékot. Várd meg a shaderek betöltését, majd lépj ki belőle.
+5. Elindítja az alapjátékot. Várd meg a shaderek betöltését, majd lépj ki belőle. Ezután a program visszateszi a játékállásaidat, és elindítja az ArcaneMP-t.
 
-### Modok ki- és visszakapcsolása
+### Automatikus javítás: alapjáték
 
-Akkor kell, ha az alapjáték egy karakter betöltésekor ezt írja:
+Erre a hibára való, amit az alapjáték egy karakter betöltésekor ír ki:
 
 ```text
 Your mods were unable to be deactivated. Please manually delete your mods in the Hogwarts Legacy game folder before trying to load the character.
 ```
 
-1. Lépj ki a játékból, és nyomd meg a **Modok kikapcsolása** gombot. A program a `Phoenix\Mods` tartalmát a mellette lévő `Phoenix\ModFixer-DisabledMods` mappába teszi. Semmit nem töröl.
-2. Indítsd el az alapjátékot, és töltsd be a karaktert.
-3. Mielőtt újra csatlakozol az ArcaneMP szerverre, nyomd meg a **Modok visszakapcsolása** gombot.
+A program a `Phoenix\Mods` tartalmát a mellette lévő `Phoenix\ModFixer-DisabledMods` mappába teszi, elindítja a játékot, és kilépés után mindent visszatesz. Semmit nem töröl. Kézzel is megteheted a **További lehetőségek** alatt a **Modok kikapcsolása** gombbal.
 
 ### Modhiba kiolvasása
 
@@ -69,7 +68,7 @@ A sztori mentései az AppData mappában vannak (`Saved\SaveGames`). A teljes jav
 C:\Users\NÉV\HogwartsLegacy_Mentes
 ```
 
-A **Játékállások visszaállítása** gomb innen teszi vissza a mentéseket. Ha minden működik, a mappát kézzel törölheted.
+A program a végén innen magától visszateszi a játékállásokat. Ha közben megszakadt, a **További lehetőségek** alatt a **Játékállások visszaállítása** gombbal pótolhatod. Ha minden működik, a mappát kézzel törölheted.
 
 ## Állapot
 

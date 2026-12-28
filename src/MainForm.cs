@@ -30,7 +30,7 @@ namespace ModHibajavito
 
         readonly TextBox gameBox, arcaneBox;
         readonly RichTextBox output;
-        readonly Button gameBrowse, arcaneBrowse, readButton, fixButton, fullButton, modsButton, restoreButton, copyButton, backupButton;
+        readonly Button gameBrowse, arcaneBrowse, readButton, fixButton, fullButton, modsButton, restoreButton, copyButton, backupButton, moreButton;
         readonly Label[] steps;
         readonly string[] stepNames =
         {
@@ -90,14 +90,24 @@ namespace ModHibajavito
 
             var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 12, 0, 0) };
             fixButton = MakeButton(FixText, true);
+            fixButton.Font = new Font("Segoe UI Semibold", 11f);
             modsButton = MakeButton(ModsOffText, false);
             fullButton = MakeButton("Teljes javítás (5 lépés)", false);
             readButton = MakeButton("Modhiba kiolvasása", false);
             copyButton = MakeButton("Jelentés másolása", false);
             restoreButton = MakeButton("Játékállások visszaállítása", false);
             backupButton = MakeButton("Mentések mappája", false);
-            buttons.Controls.AddRange(new Control[] { fixButton, fullButton, readButton, copyButton, modsButton, restoreButton, backupButton });
-            buttons.SetFlowBreak(copyButton, true);
+            moreButton = MakeButton("További lehetőségek", false);
+            buttons.Controls.AddRange(new Control[] { fixButton, copyButton, moreButton, fullButton, readButton, modsButton, restoreButton, backupButton });
+            buttons.SetFlowBreak(moreButton, true);
+            Button[] extra = { fullButton, readButton, modsButton, restoreButton, backupButton };
+            foreach (Button b in extra) b.Visible = false;
+            moreButton.Click += (s, e) =>
+            {
+                bool show = !fullButton.Visible;
+                foreach (Button b in extra) b.Visible = show;
+                moreButton.Text = show ? "Kevesebb lehetőség" : "További lehetőségek";
+            };
             layout.Controls.Add(buttons, 0, 6); layout.SetColumnSpan(buttons, 3);
 
             for (int i = 0; i < 7; i++) layout.RowStyles.Add(i == 5 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.AutoSize));
@@ -116,6 +126,7 @@ namespace ModHibajavito
             {
                 // Fájlművelet közben ne lehessen bezárni; a játékra várás közben igen.
                 if (busy && !waitingForGame) { e.Cancel = true; Say("Folyamatban van egy művelet, várd meg a végét.", Bad); }
+                else if (playingBaseGame && !PutModsBackBeforeClosing(e.CloseReason)) e.Cancel = true;
             };
         }
 
@@ -172,53 +183,144 @@ namespace ModHibajavito
         // ---- Javítás ----
 
         /// <summary>
-        /// Ha a modok letöltődtek, csak nem kerültek be a játékba, bemásolja őket: nem töröl és nem kell újra letölteni semmit.
-        /// Más hibánál, vagy ha ez már megtörtént, a teljes, 5 lépéses javítást ajánlja fel.
+        /// Az egyetlen fő gomb. Csak azt kérdezi meg, hol jött a hiba, a többit magától elvégzi: kijavítja vagy félreteszi a modokat,
+        /// elindítja a megfelelő programot, és visszateszi a modokat, amikor megint kellenek. Semmit nem töröl.
         /// </summary>
         async Task AutoFix()
         {
             if (game == null) { Info(NoGameText, MessageBoxIcon.Warning); return; }
-            if (!WaitUntilClosed()) return;
+            DialogResult where = AskWhere();
+            if (where == DialogResult.Cancel || !WaitUntilClosed()) return;
+            if (where == DialogResult.Yes) await FixForServer(); else await PlayBaseGame();
+        }
 
-            int off = ModSwitch.Off(game).Count;
-            if (off > 0)
-            {
-                if (MessageBox.Show(this, off + " mod ki van kapcsolva. Az ArcaneMP-hez kellenek, ezért előbb vissza kell kapcsolni őket.\n\nVisszakapcsoljam most?", Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-                output.Clear();
-                await SwitchMods(true);
-                return;
-            }
+        bool serverFixed;
 
-            StagePlan plan = await Task.Run(() => ModStager.Plan(ModReader.ReadLogs(arcaneDir), user, game));
-            List<string> strays = await Task.Run(() => GameLocator.StrayModsFolders(game));
-            if (plan.ToCopy.Count == 0)
-            {
-                await FullFix(plan.AlreadyInPlace > 0
-                    ? "A naplóban szereplő modok már a helyükön vannak. Ha a csatlakozás ezután is hibát ad, a teljes javítás segíthet.\n\n"
-                    : "Nincs olyan letöltött mod, amit be lehetne másolni, ezért a teljes javítás következik.\n\n");
-                return;
-            }
-
-            string question = plan.ToCopy.Count + " mod letöltődött, de nem került be a játékba. Az automatikus javítás:\n\n"
-                + "• Létrehozza, ha nincs, és írhatóvá teszi: " + game.Mods + "\n"
-                + (strays.Count == 0 ? "" : "• A rossz helyen lévő modokat ide teszi át innen:\n   " + string.Join("\n   ", strays) + "\n")
-                + "• Leveszi az írásvédettséget itt: " + game.Root + "\n"
-                + "• Bemásolja a letöltött modokat (" + FileOps.HumanSize(plan.Bytes) + ").\n\n"
-                + "Nem töröl semmit, a játékállásaidhoz nem nyúl, és nem kell újra letölteni a modokat.\n\nMehet?";
-            if (MessageBox.Show(this, question, Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        async Task FixForServer()
+        {
+            if (serverFixed) { serverFixed = false; await FullFix("Az automatikus javítás már lefutott. Ha azóta is hibát kapsz, a teljes javítás következik.\n\n"); return; }
 
             for (int i = 1; i < steps.Length; i++) SetStep(i, State.Waiting);
             output.Clear();
-            Say("=== AUTOMATIKUS JAVÍTÁS ===", Gold);
+            Say("=== AUTOMATIKUS JAVÍTÁS: SZERVER ===", Gold);
+            if (ModSwitch.Off(game).Count > 0 && !await SwitchMods(true)) return;
+
+            StagePlan plan = await Task.Run(() => ModStager.Plan(ModReader.ReadLogs(arcaneDir), user, game));
+            List<string> strays = await Task.Run(() => GameLocator.StrayModsFolders(game));
             var backup = BackupSet.New(user);
             if (!await Step(2, () => PrepareMods(strays, Path.Combine(backup.Dir, "Mods_utkozes")))) return;
             if (!await Step(4, () => ClearAttributes())) return;
-            if (!await Step(StageStep, () => StageMods(plan, Path.Combine(backup.Dir, "Mods_lecserelt")))) return;
+            if (!await Step(StageStep, () => plan.ToCopy.Count > 0 ? StageMods(plan, Path.Combine(backup.Dir, "Mods_lecserelt"))
+                : ModSwitch.On(game).Count > 0 ? "a letöltött modok már a helyükön vannak" : "nincs bemásolható letöltött mod, az ArcaneMP tölti le őket")) return;
 
             if (plan.NotDownloaded.Count > 0) Say(plan.NotDownloaded.Count + " mod nincs letöltve, ezeket az ArcaneMP csatlakozáskor tölti le.", Gold);
-            Say("Most indítsd el az ArcaneMP-t, és csatlakozz a szerverre.", Good);
+            serverFixed = true;
+            StartArcane();
             Say("Ha újra hibát kapsz, nyomd meg még egyszer az „Automatikus javítás” gombot.", Light);
-            Say("Ha az alapjátékban mod nélküli karaktert töltenél be, előbb nyomd meg a „Modok kikapcsolása” gombot.", Light);
+        }
+
+        bool playingBaseGame;
+
+        async Task PlayBaseGame()
+        {
+            serverFixed = false;
+            output.Clear();
+            Say("=== AUTOMATIKUS JAVÍTÁS: ALAPJÁTÉK ===", Gold);
+            if (ModSwitch.On(game).Count > 0 && !await SwitchMods(false)) return;
+            playingBaseGame = true;
+            try
+            {
+                StartGame();
+                Say("Töltsd be a karakteredet, és játssz. Ezt a programot hagyd nyitva: ha kilépsz a játékból, visszateszi a modokat.", Light);
+                await WaitForGame("Mégse", false, "A játék fut. Kilépés után visszakerülnek a modok.");
+            }
+            finally { playingBaseGame = false; }
+            if (ModSwitch.Off(game).Count > 0 && !await SwitchMods(true)) return;
+            Say("Ha a szerveren játszanál, nyomd meg az „Automatikus javítás” gombot, és válaszd a szervert.", Light);
+        }
+
+        DialogResult AskWhere()
+        {
+            using (var f = new Form { Text = Title, Font = Font, BackColor = Bg, ForeColor = Light, AutoScaleMode = AutoScaleMode.Dpi, AutoScaleDimensions = new SizeF(96, 96), ClientSize = new Size(520, 232), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false, ShowIcon = false })
+            {
+                Button server = BigChoice("Az ArcaneMP szerveren\nKijavítja a modokat, és elindítja az ArcaneMP-t.", DialogResult.Yes, 62), story = BigChoice("Az alapjátékban (sztori)\nFélreteszi a modokat, elindítja a játékot, és kilépés után visszateszi őket.", DialogResult.No, 142);
+                f.Controls.Add(new Label { Text = "Hol jött a hiba?", AutoSize = true, Font = new Font("Segoe UI Semibold", 14f), ForeColor = Gold, Location = new Point(18, 16) });
+                f.Controls.Add(server); f.Controls.Add(story);
+                f.AcceptButton = server;
+                return f.ShowDialog(this);
+            }
+        }
+
+        static Button BigChoice(string text, DialogResult result, int top)
+        {
+            Button b = MakeButton(text, false);
+            b.AutoSize = false;
+            b.Bounds = new Rectangle(20, top, 480, 68);
+            b.TextAlign = ContentAlignment.MiddleLeft;
+            b.DialogResult = result;
+            return b;
+        }
+
+        void StartArcane()
+        {
+            try
+            {
+                if (arcaneDir == null) { Say("Most indítsd el az ArcaneMP-t, és csatlakozz a szerverre.", Good); return; }
+                Process.Start(new ProcessStartInfo(Path.Combine(arcaneDir, "ArcaneMPLauncher.exe")) { UseShellExecute = true, WorkingDirectory = arcaneDir });
+                Say("✔ Az ArcaneMP elindítva. Csatlakozz a szerverre.", Good);
+            }
+            catch (Exception e) when (GameLocator.IsFileError(e) || e is Win32Exception) { Say("Most indítsd el az ArcaneMP-t, és csatlakozz a szerverre.", Good); }
+        }
+
+        void StartGame()
+        {
+            string exe = Path.Combine(game.Root, "HogwartsLegacy.exe"), target = game.LaunchUri ?? (File.Exists(exe) ? exe : null);
+            if (target == null) { Say("Indítsd el most kézzel az alapjátékot (NE az ArcaneMP-t).", Gold); return; }
+            Say("Elindítom az alapjátékot...", Light);
+            // Az Intézőn keresztül a játék akkor is normál joggal indul, ha ez a program rendszergazdaként fut.
+            Process.Start("explorer.exe", "\"" + target + "\"");
+        }
+
+        /// <returns>null: Kihagyás / Mégse</returns>
+        async Task<TimeSpan?> WaitForGame(string stopText, bool canStopWhileRunning, string runningText)
+        {
+            waitingForGame = true;
+            stopWaiting = false;
+            fixButton.Text = stopText;
+            fixButton.Enabled = true;
+            try
+            {
+                var waited = Stopwatch.StartNew();
+                bool warned = false;
+                while (!IsRunning("HogwartsLegacy"))
+                {
+                    if (stopWaiting || (playingBaseGame && IsRunning("ArcaneMPLauncher"))) return null;
+                    if (!warned && waited.Elapsed > TimeSpan.FromMinutes(1.5)) { warned = true; Say("A játék még nem indult el. Indítsd el kézzel a Steamből / Epicből.", Gold); }
+                    await Task.Delay(1500);
+                }
+                Say(runningText, Light);
+                fixButton.Enabled = canStopWhileRunning;
+                var ran = Stopwatch.StartNew();
+                int gone = 0; // az indító és a tényleges játékfolyamat között lehet rövid szünet
+                while (gone < 8)
+                {
+                    if (stopWaiting) return null;
+                    await Task.Delay(1500);
+                    gone = IsRunning("HogwartsLegacy") ? 0 : gone + 1;
+                }
+                return ran.Elapsed;
+            }
+            finally { waitingForGame = false; fixButton.Text = FixText; fixButton.Enabled = false; }
+        }
+
+        /// <summary>Az alapjáték miatt félretett modok bezárás előtt visszakerülnek, kivéve, ha a játék még fut.</summary>
+        bool PutModsBackBeforeClosing(CloseReason reason)
+        {
+            if (IsRunning("HogwartsLegacy"))
+                return reason != CloseReason.UserClosing || MessageBox.Show(this, "A játék még fut. Ha most bezárod a programot, a modok kikapcsolva maradnak, amíg újra meg nem nyomod az „Automatikus javítás” gombot.\n\nÍgy is bezárod?", Title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
+            try { ModSwitch.TurnOn(game); }
+            catch (Exception e) when (GameLocator.IsFileError(e)) { }
+            return true;
         }
 
         string StageMods(StagePlan plan, string replacedDir)
@@ -246,7 +348,7 @@ namespace ModHibajavito
                 + "• Elindítja az alapjátékot.\n\n"
                 + "A sztori módú játékállásaid és a beállításaid is ezekben a mappákban vannak. Nem törlődnek, ide kerülnek:\n   " + backup.Dir + "\n\n"
                 + "A letöltött modok is a mentésbe kerülnek, ezért az ArcaneMP újra letölti őket.\n\n"
-                + "A játékállásokat a végén a „Játékállások visszaállítása” gombbal teheted vissza.\n\nMehet?";
+                + "A játékállásaidat a végén a program magától visszateszi.\n\nMehet?";
             if (MessageBox.Show(this, question, Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
             output.Clear();
@@ -261,7 +363,7 @@ namespace ModHibajavito
             if (!await Step(3, () => MoveAway(user.DocumentsGame, backup.Documents))) return;
             if (!await Step(4, () => ClearAttributes())) return;
             if (Directory.Exists(backup.Dir)) File.WriteAllText(Path.Combine(backup.Dir, "modhiba-jelentes.txt"), report, new System.Text.UTF8Encoding(true));
-            await FirstLaunch();
+            await FirstLaunch(backup);
         }
 
         async Task<bool> Step(int i, Func<string> work)
@@ -343,50 +445,35 @@ namespace ModHibajavito
             elevatedDone = true;
         }
 
-        async Task FirstLaunch()
+        async Task FirstLaunch(BackupSet backup)
         {
             SetStep(5, State.Running);
             Say("", Light);
             Say("MÉG NE csatlakozz a szerverre!", Gold);
-            if (game.LaunchUri != null)
-            {
-                Say("Elindítom az alapjátékot (" + game.Source + ")...", Light);
-                // Az Intézőn keresztül a játék akkor is normál joggal indul, ha ez a program rendszergazdaként fut.
-                Process.Start("explorer.exe", "\"" + game.LaunchUri + "\"");
-            }
-            else Say("Indítsd el most kézzel az alapjátékot (NE az ArcaneMP-t).", Light);
+            StartGame();
             Say("Várd meg a főmenüt és a shaderek betöltését, majd lépj ki a játékból. Karaktert még ne tölts be. A program figyeli, mikor végzel.", Light);
+            TimeSpan? ran = await WaitForGame("Kihagyás", true, "A játék fut. Shaderbetöltés után lépj ki belőle.");
+            if (ran == null) { SetStep(5, State.Waiting); Say("A várakozást kihagytad. Csatlakozás előtt egyszer indítsd el az alapjátékot, és várd meg a shadereket.", Gold); }
+            else
+            {
+                SetStep(5, State.Done);
+                Say("✔ 5. lépés: a játék lefutott (" + Math.Max(1, (int)ran.Value.TotalMinutes) + " perc).", Good);
+                if (ran.Value < TimeSpan.FromMinutes(1)) Say("Ez nagyon rövid volt. Ha nem jutottál el a főmenüig, indítsd el még egyszer az alapjátékot.", Gold);
+            }
+            if (!await PutSavesBack(backup)) return;
+            if (ran != null) StartArcane();
+            Say("Ha a hiba megmarad, nyomd meg a „Jelentés másolása” gombot, és küldd be a hibajelentő csatornába.", Light);
+        }
 
-            waitingForGame = true;
-            stopWaiting = false;
-            fixButton.Text = "Kihagyás";
-            fixButton.Enabled = true;
+        async Task<bool> PutSavesBack(BackupSet backup)
+        {
+            if (IsRunning("HogwartsLegacy")) { Say("A játék még fut, ezért a játékállásokat még nem tettem vissza. Lépj ki belőle, majd a „További lehetőségek” alatt nyomd meg a „Játékállások visszaállítása” gombot.", Gold); return false; }
             try
             {
-                var waited = Stopwatch.StartNew();
-                bool warned = false;
-                while (!IsRunning("HogwartsLegacy") && !stopWaiting)
-                {
-                    if (!warned && waited.Elapsed > TimeSpan.FromMinutes(3)) { warned = true; Say("A játék még nem indult el. Indítsd el kézzel a Steamből / Epicből.", Gold); }
-                    await Task.Delay(1500);
-                }
-                if (!stopWaiting) Say("A játék fut. Shaderbetöltés után lépj ki belőle.", Light);
-                var ran = Stopwatch.StartNew();
-                int gone = 0; // az indító és a tényleges játékfolyamat között lehet rövid szünet
-                while (gone < 8 && !stopWaiting)
-                {
-                    await Task.Delay(1500);
-                    gone = IsRunning("HogwartsLegacy") ? 0 : gone + 1;
-                }
-
-                if (stopWaiting) { SetStep(5, State.Waiting); Say("A várakozást kihagytad. Csatlakozás előtt egyszer indítsd el az alapjátékot, és várd meg a shadereket.", Gold); return; }
-                SetStep(5, State.Done);
-                Say("✔ 5. lépés: a játék lefutott (" + Math.Max(1, (int)ran.Elapsed.TotalMinutes) + " perc).", Good);
-                if (ran.Elapsed < TimeSpan.FromMinutes(1)) Say("Ez nagyon rövid volt. Ha nem jutottál el a főmenüig, indítsd el még egyszer az alapjátékot.", Gold);
-                Say("Most indítsd el az ArcaneMP-t, és csatlakozz a szerverre.", Good);
-                Say("Ha a hiba megmarad, nyomd meg a „Modhiba kiolvasása”, majd a „Jelentés másolása” gombot, és küldd be a hibajelentő csatornába.", Light);
+                if (backup.SaveFiles().Count > 0) Say("✔ Játékállások visszatéve: " + await Task.Run(() => backup.RestoreSaves(user)) + " fájl.", Good);
+                return true;
             }
-            finally { waitingForGame = false; fixButton.Text = FixText; }
+            catch (Exception e) when (GameLocator.IsFileError(e)) { Say("✖ A játékállások visszatétele nem sikerült: " + ModReader.Anonymize(e.Message, user), Bad); return false; }
         }
 
         // ---- Modok kikapcsolása / Modok visszakapcsolása ----
@@ -403,10 +490,12 @@ namespace ModHibajavito
                 : "Ez visszateszi a(z) " + off + " kikapcsolt modot a játék mappájába:\n   " + game.Mods + "\n\nMehet?";
             if (MessageBox.Show(this, question, Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             output.Clear();
-            await SwitchMods(on == 0);
+            if (!await SwitchMods(on == 0)) return;
+            Say(on == 0 ? "Most indítsd el az ArcaneMP-t, és csatlakozz a szerverre." : "Most indítsd el az alapjátékot, és töltsd be a karakteredet.", Light);
+            if (on > 0) Say("Mielőtt újra csatlakozol az ArcaneMP szerverre, zárd be a játékot, és nyomd meg a „Modok visszakapcsolása” gombot.", Gold);
         }
 
-        async Task SwitchMods(bool turnOn)
+        async Task<bool> SwitchMods(bool turnOn)
         {
             Func<int> work = () => turnOn ? ModSwitch.TurnOn(game) : ModSwitch.TurnOff(game);
             try
@@ -419,13 +508,13 @@ namespace ModHibajavito
                 Say("✔ " + n + (turnOn ? " mod visszakapcsolva." : " mod kikapcsolva."), Good);
                 int left = turnOn && Directory.Exists(ModSwitch.OffDir(game)) ? Directory.GetFileSystemEntries(ModSwitch.OffDir(game)).Length : 0;
                 if (left > 0) Say(left + " mod már a játékban volt, ezek másik példánya itt maradt: " + ModSwitch.OffDir(game), Gold);
-                Say(turnOn ? "Most indítsd el az ArcaneMP-t, és csatlakozz a szerverre." : "Most indítsd el az alapjátékot, és töltsd be a karakteredet.", Light);
-                if (!turnOn) Say("Mielőtt újra csatlakozol az ArcaneMP szerverre, zárd be a játékot, és nyomd meg a „Modok visszakapcsolása” gombot.", Gold);
+                return true;
             }
             catch (Exception e) when (GameLocator.IsFileError(e) || e is Win32Exception)
             {
                 Say("✖ A modok áthelyezése nem sikerült: " + ModReader.Anonymize(e.Message, user), Bad);
                 Say("Zárj be minden programot, ami a mappát használhatja (játék, ArcaneMP, vírusirtó), majd nyomd meg újra a gombot. A már áthelyezett modok nem vesznek el.", Bad);
+                return false;
             }
         }
 

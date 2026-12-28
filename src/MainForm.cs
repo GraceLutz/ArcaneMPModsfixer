@@ -1,0 +1,430 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Security.Principal;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace ModHibajavito
+{
+    public sealed class MainForm : Form
+    {
+        const string Title = "Hogwarts Legacy mod hibajavító";
+        static readonly Color Bg = Color.FromArgb(23, 21, 32), Panel = Color.FromArgb(34, 31, 47), Gold = Color.FromArgb(222, 184, 92),
+            Light = Color.FromArgb(236, 232, 222), Dim = Color.FromArgb(160, 154, 172), Good = Color.FromArgb(120, 205, 130), Bad = Color.FromArgb(240, 120, 110);
+        static readonly string[] BlockingProcesses = { "HogwartsLegacy", "ArcaneMPLauncher" };
+
+        enum State { Waiting, Running, Done, Failed }
+
+        readonly UserFolders user = UserFolders.Current();
+        List<GameInstall> installs = new List<GameInstall>();
+        GameInstall game;
+        string arcaneDir;
+        bool busy, stopWaiting;
+
+        readonly TextBox gameBox, arcaneBox;
+        readonly RichTextBox output;
+        readonly Button gameBrowse, arcaneBrowse, readButton, fixButton, restoreButton, copyButton, backupButton;
+        readonly Label[] steps;
+        readonly string[] stepNames =
+        {
+            "Modhiba kiolvasása a naplóból",
+            "1. AppData mappa eltávolítása (mentéssel)",
+            "2. Phoenix\\Mods mappa létrehozása",
+            "3. Dokumentumok mappa eltávolítása (mentéssel)",
+            "4. Írásvédettség levétele",
+            "5. Első indítás, shaderek betöltése"
+        };
+
+        public MainForm()
+        {
+            Text = Title;
+            Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            Font = new Font("Segoe UI", 9.75f);
+            BackColor = Bg;
+            ForeColor = Light;
+            AutoScaleMode = AutoScaleMode.Dpi;
+            AutoScaleDimensions = new SizeF(96, 96);
+            ClientSize = new Size(900, 700);
+            MinimumSize = new Size(820, 620);
+            StartPosition = FormStartPosition.CenterScreen;
+
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, Padding = new Padding(18, 14, 18, 14) };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            Controls.Add(layout);
+
+            var head = new Label { Text = Title, AutoSize = true, Font = new Font("Segoe UI Semibold", 17f), ForeColor = Gold, Margin = new Padding(0) };
+            var sub = new Label { Text = "ArcaneMP szerverhez, az Error_ModStageFailed és hasonló modtelepítési hibákra", AutoSize = true, ForeColor = Dim, Margin = new Padding(2, 0, 0, 12) };
+            layout.Controls.Add(head, 0, 0); layout.SetColumnSpan(head, 3);
+            layout.Controls.Add(sub, 0, 1); layout.SetColumnSpan(sub, 3);
+
+            gameBox = PathRow(layout, 2, "Játék mappája", out gameBrowse);
+            arcaneBox = PathRow(layout, 3, "ArcaneMP mappája", out arcaneBrowse);
+
+            var list = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, BackColor = Panel, Padding = new Padding(10, 8, 10, 8), Margin = new Padding(0, 10, 0, 10), ColumnCount = 2 };
+            list.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            list.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            steps = new Label[stepNames.Length];
+            for (int i = 0; i < steps.Length; i++)
+            {
+                steps[i] = new Label { AutoSize = true, Margin = new Padding(3, 4, 3, 4) };
+                list.Controls.Add(steps[i], i / 3, i % 3);
+                SetStep(i, State.Waiting);
+            }
+            layout.Controls.Add(list, 0, 4); layout.SetColumnSpan(list, 3);
+
+            output = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, BackColor = Panel, ForeColor = Light, BorderStyle = BorderStyle.None, Font = new Font("Consolas", 9.5f), Margin = new Padding(0), DetectUrls = false, HideSelection = false };
+            layout.Controls.Add(output, 0, 5); layout.SetColumnSpan(output, 3);
+
+            var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 12, 0, 0) };
+            fixButton = MakeButton("Javítás indítása", true);
+            readButton = MakeButton("Modhiba kiolvasása", false);
+            copyButton = MakeButton("Jelentés másolása", false);
+            restoreButton = MakeButton("Játékállások visszaállítása", false);
+            backupButton = MakeButton("Mentések mappája", false);
+            buttons.Controls.AddRange(new Control[] { fixButton, readButton, copyButton, restoreButton, backupButton });
+            layout.Controls.Add(buttons, 0, 6); layout.SetColumnSpan(buttons, 3);
+
+            for (int i = 0; i < 7; i++) layout.RowStyles.Add(i == 5 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.AutoSize));
+
+            gameBrowse.Click += (s, e) => BrowseGame();
+            arcaneBrowse.Click += (s, e) => BrowseArcane();
+            readButton.Click += async (s, e) => await Guard(ReadReport);
+            fixButton.Click += async (s, e) => { if (busy) stopWaiting = true; else await Guard(Fix); };
+            restoreButton.Click += async (s, e) => await Guard(Restore);
+            copyButton.Click += (s, e) => { if (output.TextLength > 0) Clipboard.SetText(output.Text.Replace("\n", "\r\n")); };
+            backupButton.Click += (s, e) => { Directory.CreateDirectory(user.BackupRoot); Process.Start("explorer.exe", "\"" + user.BackupRoot + "\""); };
+            Shown += async (s, e) => await Guard(Detect);
+            FormClosing += (s, e) =>
+            {
+                // Fájlművelet közben ne lehessen bezárni; a játékra várás közben igen.
+                if (busy && !waitingForGame) { e.Cancel = true; Say("Folyamatban van egy művelet, várd meg a végét.", Bad); }
+            };
+        }
+
+        bool waitingForGame;
+
+        // ---- Felderítés és kiolvasás ----
+
+        async Task Detect()
+        {
+            Say("A játék és az ArcaneMP keresése...", Dim);
+            installs = await Task.Run(() => GameLocator.FindAll());
+            SetGame(installs.FirstOrDefault());
+            if (installs.Count > 1) Say("Több telepítést is találtam, az elsőt választottam (" + game.Source + "). A Tallózással másikat is megadhatsz.", Gold);
+            SetArcane(await Task.Run(() => ArcaneLocator.Find(user, TimeSpan.FromSeconds(20))));
+            output.Clear();
+            await ReadReport();
+        }
+
+        async Task ReadReport()
+        {
+            SetStep(0, State.Running);
+            string report = await Task.Run(() => ModReader.BuildReport(user, game, arcaneDir));
+            foreach (string line in report.TrimEnd().Split('\n'))
+            {
+                string l = line.TrimEnd('\r');
+                Say(l, l.StartsWith("===") ? Gold : l.StartsWith("Utolsó hibakód") || l.StartsWith("FIGYELEM") ? Bad : Light);
+            }
+            Say("", Light);
+            if (game == null) Say("A Hogwarts Legacy mappáját nem találtam meg. Add meg fent a Tallózás gombbal.", Bad);
+            SetStep(0, arcaneDir == null ? State.Failed : State.Done);
+            lastReport = report;
+        }
+
+        string lastReport;
+
+        // ---- Javítás ----
+
+        async Task Fix()
+        {
+            if (game == null) { Info("Előbb add meg a játék mappáját a Tallózás gombbal.", MessageBoxIcon.Warning); return; }
+            if (!WaitUntilClosed()) return;
+
+            var backup = BackupSet.New(user);
+            List<string> strays = await Task.Run(() => GameLocator.StrayModsFolders(game));
+            string question = "A javítás ezeket fogja csinálni:\n\n"
+                + "• Áthelyezi a biztonsági mentésbe:\n   " + user.AppDataGame + "\n   " + user.DocumentsGame + "\n"
+                + "• Létrehozza, ha nincs: " + game.Mods + "\n"
+                + (strays.Count == 0 ? "" : "• A rossz helyen lévő modokat ide teszi át innen:\n   " + string.Join("\n   ", strays) + "\n")
+                + "• Leveszi az írásvédettséget itt: " + game.Root + "\n"
+                + "• Elindítja az alapjátékot.\n\n"
+                + "A sztori módú játékállásaid és a beállításaid is ezekben a mappákban vannak. Nem törlődnek, ide kerülnek:\n   " + backup.Dir + "\n\n"
+                + "A játékállásokat a végén a „Játékállások visszaállítása” gombbal teheted vissza.\n\nMehet?";
+            if (MessageBox.Show(this, question, Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+            output.Clear();
+            for (int i = 1; i < steps.Length; i++) SetStep(i, State.Waiting);
+            await ReadReport(); // a kiolvasás az AppData eltávolítása előtt kell, utána már nem lenne meg minden
+            string report = lastReport;
+            Say("=== JAVÍTÁS ===", Gold);
+
+            if (!await Step(1, () => MoveAway(user.AppDataGame, backup.AppData))) return;
+            if (!await Step(2, () => PrepareMods(strays, Path.Combine(backup.Dir, "Mods_utkozes")))) return;
+            if (!await Step(3, () => MoveAway(user.DocumentsGame, backup.Documents))) return;
+            if (!await Step(4, () => ClearAttributes())) return;
+            if (Directory.Exists(backup.Dir)) File.WriteAllText(Path.Combine(backup.Dir, "modhiba-jelentes.txt"), report, new System.Text.UTF8Encoding(true));
+            await FirstLaunch();
+        }
+
+        async Task<bool> Step(int i, Func<string> work)
+        {
+            SetStep(i, State.Running);
+            try
+            {
+                string result = await Task.Run(work);
+                SetStep(i, State.Done);
+                Say("✔ " + i + ". lépés: " + result, Good);
+                return true;
+            }
+            catch (Exception e) when (GameLocator.IsFileError(e) || e is Win32Exception || e is OperationCanceledException)
+            {
+                SetStep(i, State.Failed);
+                Say("✖ " + i + ". lépés nem sikerült: " + ModReader.Anonymize(e.Message, user), Bad);
+                Say("A javítás itt megállt. Zárj be minden programot, ami a mappát használhatja (játék, ArcaneMP, OneDrive, vírusirtó), majd indítsd újra a javítást.", Bad);
+                return false;
+            }
+        }
+
+        string MoveAway(string source, string target)
+        {
+            string shown = ModReader.Anonymize(source, user);
+            if (!Directory.Exists(source)) return "nincs ilyen mappa, nem volt teendő (" + shown + ")";
+            string size;
+            try { size = FileOps.HumanSize(FileOps.Measure(source).Bytes); }
+            catch (Exception e) when (GameLocator.IsFileError(e)) { size = "ismeretlen méret"; }
+            FileOps.MoveFolder(source, target);
+            if (Directory.Exists(source)) throw new IOException("A mappa az áthelyezés után is megvan: " + source);
+            return shown + " eltávolítva, mentve ide: " + ModReader.Anonymize(target, user) + " (" + size + ")";
+        }
+
+        bool elevatedDone;
+
+        string PrepareMods(List<string> strays, string conflictDir)
+        {
+            elevatedDone = false;
+            string how;
+            try
+            {
+                how = FileOps.EnsureModsFolder(game);
+                FileOps.ProbeWrite(game.Mods);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                RunElevated();
+                how = "rendszergazdai joggal beállítva";
+                FileOps.ProbeWrite(game.Mods);
+            }
+            int moved = strays.Sum(s => FileOps.MoveStrayMods(s, game.Mods, conflictDir));
+            return "Mods mappa " + how + ", írható (" + game.Mods + ")" + (strays.Count > 0 ? ". Áthelyezve a rossz helyről: " + moved + " mod" : "");
+        }
+
+        string ClearAttributes()
+        {
+            AttributeResult r = FileOps.ClearReadOnly(game.Root);
+            if (r.Denied > 0 && !elevatedDone)
+            {
+                RunElevated();
+                AttributeResult again = FileOps.ClearReadOnly(game.Root);
+                return "írásvédettség levéve rendszergazdai joggal" + (again.Denied > 0 ? ", " + again.Denied + " elemnél nem sikerült" : "");
+            }
+            if (r.Denied > 0) throw new UnauthorizedAccessException(r.Denied + " elemről nem lehetett levenni az írásvédettséget.");
+            return r.Changed == 0 && !elevatedDone ? "egyetlen fájl vagy mappa sem volt írásvédett" : "írásvédettség levéve (" + r.Changed + " elem)";
+        }
+
+        void RunElevated()
+        {
+            BeginInvoke((Action)(() => Say("Ehhez rendszergazdai jog kell, a Windows most rákérdez.", Gold)));
+            var info = new ProcessStartInfo(Application.ExecutablePath, Program.ElevatedSwitch + " \"" + game.Root.TrimEnd('\\') + "\" " + WindowsIdentity.GetCurrent().User.Value) { Verb = "runas", UseShellExecute = true };
+            using (Process p = Process.Start(info))
+            {
+                p.WaitForExit();
+                if (p.ExitCode != 0) throw new UnauthorizedAccessException("A rendszergazdai lépés nem sikerült (kód: " + p.ExitCode + ").");
+            }
+            elevatedDone = true;
+        }
+
+        async Task FirstLaunch()
+        {
+            SetStep(5, State.Running);
+            Say("", Light);
+            Say("MÉG NE csatlakozz a szerverre!", Gold);
+            if (game.LaunchUri != null)
+            {
+                Say("Elindítom az alapjátékot (" + game.Source + ")...", Light);
+                // Az Intézőn keresztül a játék akkor is normál joggal indul, ha ez a program rendszergazdaként fut.
+                Process.Start("explorer.exe", "\"" + game.LaunchUri + "\"");
+            }
+            else Say("Indítsd el most kézzel az alapjátékot (NE az ArcaneMP-t).", Light);
+            Say("Várd meg a főmenüt és a shaderek betöltését, majd lépj ki a játékból. A program figyeli, mikor végzel.", Light);
+
+            waitingForGame = true;
+            stopWaiting = false;
+            fixButton.Text = "Várakozás kihagyása";
+            fixButton.Enabled = true;
+            try
+            {
+                var waited = Stopwatch.StartNew();
+                bool warned = false;
+                while (!IsRunning("HogwartsLegacy") && !stopWaiting)
+                {
+                    if (!warned && waited.Elapsed > TimeSpan.FromMinutes(3)) { warned = true; Say("A játék még nem indult el. Indítsd el kézzel a Steamből / Epicből.", Gold); }
+                    await Task.Delay(1500);
+                }
+                if (!stopWaiting) Say("A játék fut. Shaderbetöltés után lépj ki belőle.", Light);
+                var ran = Stopwatch.StartNew();
+                int gone = 0; // az indító és a tényleges játékfolyamat között lehet rövid szünet
+                while (gone < 8 && !stopWaiting)
+                {
+                    await Task.Delay(1500);
+                    gone = IsRunning("HogwartsLegacy") ? 0 : gone + 1;
+                }
+
+                if (stopWaiting) { SetStep(5, State.Waiting); Say("A várakozást kihagytad. Csatlakozás előtt egyszer indítsd el az alapjátékot, és várd meg a shadereket.", Gold); return; }
+                SetStep(5, State.Done);
+                Say("✔ 5. lépés: a játék lefutott (" + Math.Max(1, (int)ran.Elapsed.TotalMinutes) + " perc).", Good);
+                if (ran.Elapsed < TimeSpan.FromMinutes(1)) Say("Ez nagyon rövid volt. Ha nem jutottál el a főmenüig, indítsd el még egyszer az alapjátékot.", Gold);
+                Say("Most indítsd el az ArcaneMP-t, és csatlakozz a szerverre.", Good);
+                Say("Ha a hiba megmarad, nyomd meg a „Modhiba kiolvasása”, majd a „Jelentés másolása” gombot, és küldd be a hibajelentő csatornába.", Light);
+            }
+            finally { waitingForGame = false; fixButton.Text = "Javítás indítása"; }
+        }
+
+        // ---- Játékállások ----
+
+        async Task Restore()
+        {
+            List<BackupSet> sets = await Task.Run(() => BackupSet.WithSaves(user));
+            if (sets.Count == 0) { Info("Nincs visszaállítható játékállás a mentésekben.", MessageBoxIcon.Information); return; }
+            if (!WaitUntilClosed()) return;
+            BackupSet chosen = ChooseBackup(sets);
+            if (chosen == null) return;
+            try
+            {
+                int n = await Task.Run(() => chosen.RestoreSaves(user));
+                Say("✔ Játékállások visszaállítva: " + n + " fájl. A mentés is megmaradt.", Good);
+                Say("Ha a Steam felhőütközést jelez, válaszd a helyi fájlokat.", Light);
+            }
+            catch (Exception e) when (GameLocator.IsFileError(e)) { Say("✖ A visszaállítás nem sikerült: " + ModReader.Anonymize(e.Message, user), Bad); }
+        }
+
+        BackupSet ChooseBackup(List<BackupSet> sets)
+        {
+            using (var f = new Form { Text = "Melyik mentést állítsam vissza?", Font = Font, AutoScaleMode = AutoScaleMode.Dpi, AutoScaleDimensions = new SizeF(96, 96), ClientSize = new Size(520, 280), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false, ShowIcon = false })
+            {
+                var box = new ListBox { Dock = DockStyle.Fill, IntegralHeight = false };
+                foreach (BackupSet s in sets)
+                {
+                    List<FileInfo> files = s.SaveFiles();
+                    box.Items.Add(Path.GetFileName(s.Dir) + "   " + files.Count + " játékállás, utolsó: " + files.Max(x => x.LastWriteTime).ToString("yyyy.MM.dd. HH:mm"));
+                }
+                box.SelectedIndex = 0;
+                var row = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(6) };
+                var cancel = new Button { Text = "Mégse", DialogResult = DialogResult.Cancel, AutoSize = true };
+                var ok = new Button { Text = "Visszaállítás", DialogResult = DialogResult.OK, AutoSize = true };
+                row.Controls.Add(cancel); row.Controls.Add(ok);
+                f.Controls.Add(box); f.Controls.Add(row);
+                f.AcceptButton = ok; f.CancelButton = cancel;
+                return f.ShowDialog(this) == DialogResult.OK && box.SelectedIndex >= 0 ? sets[box.SelectedIndex] : null;
+            }
+        }
+
+        // ---- Segédek ----
+
+        bool WaitUntilClosed()
+        {
+            while (true)
+            {
+                string[] running = BlockingProcesses.Where(IsRunning).ToArray();
+                if (running.Length == 0) return true;
+                if (MessageBox.Show(this, "Előbb zárd be ezt: " + string.Join(", ", running) + "\n\nHa bezártad, nyomd meg az Ismét gombot.", Title, MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning) != DialogResult.Retry) return false;
+            }
+        }
+
+        static bool IsRunning(string name)
+        {
+            Process[] ps = Process.GetProcessesByName(name);
+            foreach (Process p in ps) p.Dispose();
+            return ps.Length > 0;
+        }
+
+        async Task Guard(Func<Task> action)
+        {
+            if (busy) return;
+            busy = true;
+            Button[] all = { gameBrowse, arcaneBrowse, readButton, fixButton, restoreButton };
+            foreach (Button b in all) b.Enabled = false;
+            try { await action(); }
+            catch (Exception e) when (GameLocator.IsFileError(e) || e is Win32Exception) { Say("✖ Hiba: " + ModReader.Anonymize(e.Message, user), Bad); }
+            finally { busy = false; foreach (Button b in all) b.Enabled = true; }
+        }
+
+        void BrowseGame()
+        {
+            string dir = PickFolder("Válaszd ki a Hogwarts Legacy mappát (amiben a Phoenix mappa van)", game == null ? null : game.Root);
+            if (dir == null) return;
+            GameInstall g = GameLocator.FromUserChoice(dir, installs);
+            if (g == null) Info("Ebben a mappában nem találom a játékot. Azt a mappát válaszd, amiben a Phoenix mappa van.", MessageBoxIcon.Warning);
+            else SetGame(g);
+        }
+
+        async void BrowseArcane()
+        {
+            string dir = PickFolder("Válaszd ki azt a mappát, amiben az ArcaneMPLauncher.exe van", arcaneDir);
+            if (dir == null) return;
+            string hit = new[] { dir, Path.Combine(dir, "client"), Path.GetDirectoryName(dir) }.FirstOrDefault(ArcaneLocator.IsClientDir);
+            if (hit == null) { Info("Ebben a mappában nincs ArcaneMPLauncher.exe.", MessageBoxIcon.Warning); return; }
+            SetArcane(hit);
+            await Guard(() => { output.Clear(); return ReadReport(); });
+        }
+
+        string PickFolder(string text, string start)
+        {
+            using (var d = new FolderBrowserDialog { Description = text, ShowNewFolderButton = false, SelectedPath = start ?? "" })
+                return d.ShowDialog(this) == DialogResult.OK ? d.SelectedPath : null;
+        }
+
+        void SetGame(GameInstall g) { game = g; gameBox.Text = g == null ? "nem találtam meg, add meg kézzel" : g.Root + "   (" + g.Source + ")"; }
+        void SetArcane(string dir) { arcaneDir = dir; arcaneBox.Text = dir ?? "nem találtam meg, add meg kézzel"; }
+
+        void SetStep(int i, State s)
+        {
+            steps[i].Text = (s == State.Done ? "✔ " : s == State.Failed ? "✖ " : s == State.Running ? "► " : "○ ") + stepNames[i];
+            steps[i].ForeColor = s == State.Done ? Good : s == State.Failed ? Bad : s == State.Running ? Gold : Dim;
+        }
+
+        void Say(string text, Color color)
+        {
+            output.SelectionStart = output.TextLength;
+            output.SelectionColor = color;
+            output.AppendText(text + "\n");
+            output.ScrollToCaret();
+        }
+
+        void Info(string text, MessageBoxIcon icon) { MessageBox.Show(this, text, Title, MessageBoxButtons.OK, icon); }
+
+        TextBox PathRow(TableLayoutPanel t, int row, string label, out Button browse)
+        {
+            t.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 10, 0) }, 0, row);
+            var box = new TextBox { ReadOnly = true, BackColor = Panel, ForeColor = Light, BorderStyle = BorderStyle.FixedSingle, Anchor = AnchorStyles.Left | AnchorStyles.Right, Text = "keresés...", TabStop = false };
+            t.Controls.Add(box, 1, row);
+            browse = MakeButton("Tallózás...", false);
+            browse.Margin = new Padding(8, 3, 0, 3);
+            t.Controls.Add(browse, 2, row);
+            return box;
+        }
+
+        static Button MakeButton(string text, bool primary)
+        {
+            var b = new Button { Text = text, AutoSize = true, FlatStyle = FlatStyle.Flat, Padding = new Padding(8, 3, 8, 3), Margin = new Padding(0, 0, 8, 0), BackColor = primary ? Gold : Panel, ForeColor = primary ? Color.Black : Light, UseVisualStyleBackColor = false };
+            b.FlatAppearance.BorderColor = primary ? Gold : Color.FromArgb(84, 78, 104);
+            return b;
+        }
+    }
+}

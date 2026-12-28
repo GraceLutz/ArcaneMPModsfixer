@@ -1,0 +1,204 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using Microsoft.Win32;
+
+namespace ModHibajavito
+{
+    public sealed class LogResult
+    {
+        public string File;
+        public string ErrorCode;                                  // pl. Error_ModStageFailed (3)
+        public List<string> Problems = new List<string>();        // hibás / figyelmeztető modsorok
+        public List<string> Info = new List<string>();            // egyéb modsorok
+        public List<string> ModIds = new List<string>();          // CurseForge projektazonosítók a naplóból
+    }
+
+    /// <summary>Kiolvassa a modhibát az ArcaneMP naplójából és felsorolja a telepített modokat. Semmit nem módosít.</summary>
+    public static class ModReader
+    {
+        static readonly Regex ModLine = new Regex(@"ModSync|ModLiveMount|ApplyModConfig|Error_Mod|CurseForge|required mod|blessed mod|staging|Phoenix[\\/]+Mods", RegexOptions.IgnoreCase);
+        static readonly Regex ProblemLine = new Regex(@"\[(error|critical|warning|warn)\]|fail|couldn't|could not|cannot|can't|Error_|denied|timed out", RegexOptions.IgnoreCase);
+        static readonly Regex Code = new Regex(@"returned\s+(Error_\w+(?:\s*\(\d+\))?)|(Error_Mod\w+(?:\s*\(\d+\))?)");
+        // 5-8 jegyű szám, ami nem útvonal, tizedes, méret vagy időtartam része.
+        static readonly Regex ModId = new Regex(@"(?<![\w.\\/:-])(\d{5,8})(?![\w\\/:-]|\.\d|\s*(?:bytes?|[KMG]i?B|B|ms|s|sec)\b)", RegexOptions.IgnoreCase);
+
+        public static LogResult ReadLogs(string arcaneDir)
+        {
+            if (arcaneDir == null) return null;
+            string main = ArcaneLocator.LogPath(arcaneDir);
+            LogResult first = null;
+            // Az aktuális napló 10 MB-nál új fájlba fordul, ilyenkor a hiba az előzőben lehet.
+            foreach (string f in new[] { main, Path.Combine(Path.GetDirectoryName(main), "ArcaneMP.1.log") })
+            {
+                if (!File.Exists(f)) continue;
+                LogResult r = Parse(ReadShared(f));
+                r.File = f;
+                if (r.Problems.Count > 0) return r;
+                first = first ?? r;
+            }
+            return first;
+        }
+
+        public static LogResult Parse(IEnumerable<string> lines)
+        {
+            var r = new LogResult();
+            foreach (string raw in lines)
+            {
+                string line = raw.Trim();
+                if (!ModLine.IsMatch(line)) continue;
+                bool problem = ProblemLine.IsMatch(line);
+                AddLatest(problem ? r.Problems : r.Info, line);
+
+                Match code = Code.Match(line);
+                if (code.Success) r.ErrorCode = code.Groups[1].Success ? code.Groups[1].Value : code.Groups[2].Value;
+                foreach (Match id in ModId.Matches(line)) AddLatest(r.ModIds, id.Groups[1].Value);
+            }
+            Trim(r.Problems, 25);
+            Trim(r.Info, 10);
+            return r;
+        }
+
+        static readonly Regex Stamp = new Regex(@"^(\[[\d:., \-T]+\]\s*)+");
+
+        /// <summary>Ismétlődő sorból csak a legutolsót tartja meg (az időbélyeg nem számít).</summary>
+        static void AddLatest(List<string> list, string value)
+        {
+            string key = Stamp.Replace(value, "");
+            list.RemoveAll(v => Stamp.Replace(v, "") == key);
+            list.Add(value);
+            if (list.Count > 200) list.RemoveAt(0);
+        }
+
+        static void Trim(List<string> list, int max) { if (list.Count > max) list.RemoveRange(0, list.Count - max); }
+
+        static IEnumerable<string> ReadShared(string file)
+        {
+            using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var sr = new StreamReader(fs, Encoding.UTF8))
+                for (string l; (l = sr.ReadLine()) != null;) yield return l;
+        }
+
+        /// <summary>A Mods mappában lévő modok neve, verziója és mérete.</summary>
+        public static List<string> ListMods(string modsDir)
+        {
+            var result = new List<string>();
+            if (!Directory.Exists(modsDir)) return result;
+            foreach (string dir in Directory.GetDirectories(modsDir).OrderBy(d => d))
+            {
+                string name = Path.GetFileName(dir);
+                try
+                {
+                    string plugin = Directory.GetFiles(dir, "*.uplugin", SearchOption.AllDirectories).FirstOrDefault();
+                    string size = FileOps.HumanSize(FileOps.Measure(dir).Bytes);
+                    if (plugin == null) { result.Add(name + "  (" + size + ", nincs benne .uplugin fájl, lehet, hogy hiányos)"); continue; }
+                    string json = File.ReadAllText(plugin);
+                    string friendly = Field(json, "FriendlyName") ?? Path.GetFileNameWithoutExtension(plugin);
+                    string version = Field(json, "VersionName");
+                    result.Add(name + "  –  " + friendly + (string.IsNullOrEmpty(version) ? "" : " " + version) + "  (" + size + ")");
+                }
+                catch (Exception e) when (GameLocator.IsFileError(e)) { result.Add(name + "  (nem olvasható: " + e.Message + ")"); }
+            }
+            return result;
+        }
+
+        static string Field(string json, string key)
+        {
+            Match m = Regex.Match(json, "\"" + key + "\"\\s*:\\s*\"([^\"]*)\"");
+            return m.Success && m.Groups[1].Value.Length > 0 ? m.Groups[1].Value : null;
+        }
+
+        /// <summary>A teljes, beküldhető jelentés. A felhasználónév nem kerül bele.</summary>
+        public static string BuildReport(UserFolders user, GameInstall game, string arcaneDir)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("=== MODHIBA KIOLVASÁSA (" + DateTime.Now.ToString("yyyy.MM.dd. HH:mm") + ") ===");
+
+            LogResult log = null;
+            string logError = null;
+            try { log = ReadLogs(arcaneDir); }
+            catch (Exception e) when (GameLocator.IsFileError(e)) { logError = e.Message; }
+
+            if (logError != null) sb.AppendLine("A napló nem olvasható: " + logError);
+            else if (arcaneDir == null) sb.AppendLine("Az ArcaneMP mappája nincs meg, ezért a napló nem olvasható. Add meg fent a Tallózás gombbal azt a mappát, ahol az ArcaneMPLauncher.exe van.");
+            else if (log == null) sb.AppendLine("Nincs naplófájl itt: " + ArcaneLocator.LogPath(arcaneDir));
+            else
+            {
+                sb.AppendLine("Napló: " + log.File);
+                sb.AppendLine("Utolsó hibakód: " + (log.ErrorCode ?? "nincs a naplóban"));
+                string hint = Explain(log);
+                if (hint != null) sb.AppendLine("Jelentése: " + hint);
+                sb.AppendLine();
+                sb.AppendLine("Modazonosítók a naplóban (CurseForge): " + (log.ModIds.Count == 0 ? "nem található" : string.Join(", ", log.ModIds)));
+                Section(sb, "Hibás modsorok a naplóból", log.Problems, "nincs modhiba a naplóban");
+                if (log.Info.Count > 0) Section(sb, "További modsorok", log.Info, "");
+            }
+
+            if (game != null)
+            {
+                Section(sb, "Modok itt: " + game.Mods, ListMods(game.Mods), Directory.Exists(game.Mods) ? "a mappa üres" : "a mappa nem létezik");
+                foreach (string stray in GameLocator.StrayModsFolders(game))
+                    Section(sb, "ROSSZ HELYEN lévő modok (a javítás átteszi a játék mellé): " + stray, ListMods(stray), "");
+                sb.AppendLine();
+                AppendSpace(sb, "játék", game.Root);
+            }
+            string docMods = Path.Combine(user.DocumentsGame, "Mods");
+            if (Directory.Exists(docMods)) Section(sb, "Modok itt: " + docMods, ListMods(docMods), "a mappa üres");
+            AppendSpace(sb, "Dokumentumok", user.Documents);
+
+            if (ControlledFolderAccessOn())
+            {
+                sb.AppendLine();
+                sb.AppendLine("FIGYELEM: a Windows „Mappákhoz való hozzáférés szabályozása” (zsarolóprogram-védelem) BE van kapcsolva.");
+                sb.AppendLine("Ez megakadályozhatja a modok telepítését. Engedélyezd benne az ArcaneMPLauncher.exe és a HogwartsLegacy.exe programot:");
+                sb.AppendLine("Windows biztonság > Vírus- és veszélyforrások elleni védelem > Zsarolóprogramok elleni védelem.");
+            }
+            return Anonymize(sb.ToString(), user);
+        }
+
+        public static string Explain(LogResult log)
+        {
+            string all = string.Join("\n", log.Problems);
+            Func<string, bool> has = p => Regex.IsMatch(all, p, RegexOptions.IgnoreCase);
+            if (has(@"disk space|not enough space|no space")) return "nincs elég szabad hely a meghajtón. Szabadíts fel helyet, a javítás ezen nem segít.";
+            if (has(@"unstage queue|mods to remove on the next start")) return "az ArcaneMP nem tudta kiírni az eltávolítandó modok listáját.";
+            if (log.ErrorCode != null && log.ErrorCode.StartsWith("Error_ModStageFailed")) return "a játék nem tudta előkészíteni (staging) a szerver által kért modot. Erre való a javítás.";
+            if (has(@"timed out|did not answer|no download progress")) return "a CurseForge nem válaszolt, vagy megállt a letöltés. Próbáld meg később is.";
+            return null;
+        }
+
+        static void Section(StringBuilder sb, string title, List<string> lines, string empty)
+        {
+            sb.AppendLine();
+            sb.AppendLine(title + ":");
+            if (lines.Count == 0) sb.AppendLine("  " + empty);
+            foreach (string l in lines) sb.AppendLine("  " + l);
+        }
+
+        static void AppendSpace(StringBuilder sb, string what, string path)
+        {
+            try { sb.AppendLine("Szabad hely (" + what + "): " + FileOps.HumanSize(new DriveInfo(Path.GetPathRoot(path)).AvailableFreeSpace)); }
+            catch (Exception e) when (GameLocator.IsFileError(e)) { }
+        }
+
+        static bool ControlledFolderAccessOn()
+        {
+            try
+            {
+                using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows Defender\Windows Defender Exploit Guard\Controlled Folder Access"))
+                    return k != null && Convert.ToInt32(k.GetValue("EnableControlledFolderAccess", 0)) == 1;
+            }
+            catch (Exception e) when (GameLocator.IsFileError(e) || e is InvalidCastException || e is FormatException) { return false; }
+        }
+
+        public static string Anonymize(string text, UserFolders user)
+        {
+            foreach (string sep in new[] { @"\", @"\\", "/" })
+                text = Regex.Replace(text, Regex.Escape(user.Profile.Replace(@"\", sep)), "%USERPROFILE%", RegexOptions.IgnoreCase);
+            return text;
+        }
+    }
+}

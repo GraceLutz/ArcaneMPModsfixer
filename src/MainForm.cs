@@ -13,7 +13,9 @@ namespace ModHibajavito
 {
     public sealed class MainForm : Form
     {
-        const string Title = "Hogwarts Legacy mod hibajavító", FixText = "Automatikus javítás";
+        const string Title = "Hogwarts Legacy mod hibajavító", FixText = "Automatikus javítás",
+            ModsOffText = "Modok kikapcsolása", ModsOnText = "Modok visszakapcsolása",
+            NoGameText = "Előbb add meg a játék mappáját a Tallózás gombbal.";
         static readonly Color Bg = Color.FromArgb(23, 21, 32), Panel = Color.FromArgb(34, 31, 47), Gold = Color.FromArgb(222, 184, 92),
             Light = Color.FromArgb(236, 232, 222), Dim = Color.FromArgb(160, 154, 172), Good = Color.FromArgb(120, 205, 130), Bad = Color.FromArgb(240, 120, 110);
         static readonly string[] BlockingProcesses = { "HogwartsLegacy", "ArcaneMPLauncher" };
@@ -28,7 +30,7 @@ namespace ModHibajavito
 
         readonly TextBox gameBox, arcaneBox;
         readonly RichTextBox output;
-        readonly Button gameBrowse, arcaneBrowse, readButton, fixButton, fullButton, restoreButton, copyButton, backupButton;
+        readonly Button gameBrowse, arcaneBrowse, readButton, fixButton, fullButton, modsButton, restoreButton, copyButton, backupButton;
         readonly Label[] steps;
         readonly string[] stepNames =
         {
@@ -88,12 +90,14 @@ namespace ModHibajavito
 
             var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 12, 0, 0) };
             fixButton = MakeButton(FixText, true);
+            modsButton = MakeButton(ModsOffText, false);
             fullButton = MakeButton("Teljes javítás (5 lépés)", false);
             readButton = MakeButton("Modhiba kiolvasása", false);
             copyButton = MakeButton("Jelentés másolása", false);
             restoreButton = MakeButton("Játékállások visszaállítása", false);
             backupButton = MakeButton("Mentések mappája", false);
-            buttons.Controls.AddRange(new Control[] { fixButton, fullButton, readButton, copyButton, restoreButton, backupButton });
+            buttons.Controls.AddRange(new Control[] { fixButton, fullButton, readButton, copyButton, modsButton, restoreButton, backupButton });
+            buttons.SetFlowBreak(copyButton, true);
             layout.Controls.Add(buttons, 0, 6); layout.SetColumnSpan(buttons, 3);
 
             for (int i = 0; i < 7; i++) layout.RowStyles.Add(i == 5 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.AutoSize));
@@ -103,6 +107,7 @@ namespace ModHibajavito
             readButton.Click += async (s, e) => await Guard(() => { output.Clear(); return ReadReport(); });
             fixButton.Click += async (s, e) => { if (busy) stopWaiting = true; else await Guard(AutoFix); };
             fullButton.Click += async (s, e) => await Guard(() => FullFix(""));
+            modsButton.Click += async (s, e) => await Guard(ToggleMods);
             restoreButton.Click += async (s, e) => await Guard(Restore);
             copyButton.Click += (s, e) => CopyReport();
             backupButton.Click += (s, e) => { Directory.CreateDirectory(user.BackupRoot); Process.Start("explorer.exe", "\"" + user.BackupRoot + "\""); };
@@ -172,8 +177,17 @@ namespace ModHibajavito
         /// </summary>
         async Task AutoFix()
         {
-            if (game == null) { Info("Előbb add meg a játék mappáját a Tallózás gombbal.", MessageBoxIcon.Warning); return; }
+            if (game == null) { Info(NoGameText, MessageBoxIcon.Warning); return; }
             if (!WaitUntilClosed()) return;
+
+            int off = ModSwitch.Off(game).Count;
+            if (off > 0)
+            {
+                if (MessageBox.Show(this, off + " mod ki van kapcsolva. Az ArcaneMP-hez kellenek, ezért előbb vissza kell kapcsolni őket.\n\nVisszakapcsoljam most?", Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                output.Clear();
+                await SwitchMods(true);
+                return;
+            }
 
             StagePlan plan = await Task.Run(() => ModStager.Plan(ModReader.ReadLogs(arcaneDir), user, game));
             List<string> strays = await Task.Run(() => GameLocator.StrayModsFolders(game));
@@ -204,6 +218,7 @@ namespace ModHibajavito
             if (plan.NotDownloaded.Count > 0) Say(plan.NotDownloaded.Count + " mod nincs letöltve, ezeket az ArcaneMP csatlakozáskor tölti le.", Gold);
             Say("Most indítsd el az ArcaneMP-t, és csatlakozz a szerverre.", Good);
             Say("Ha újra hibát kapsz, nyomd meg még egyszer az „Automatikus javítás” gombot.", Light);
+            Say("Ha az alapjátékban mod nélküli karaktert töltenél be, előbb nyomd meg a „Modok kikapcsolása” gombot.", Light);
         }
 
         string StageMods(StagePlan plan, string replacedDir)
@@ -218,7 +233,7 @@ namespace ModHibajavito
 
         async Task FullFix(string intro)
         {
-            if (game == null) { Info("Előbb add meg a játék mappáját a Tallózás gombbal.", MessageBoxIcon.Warning); return; }
+            if (game == null) { Info(NoGameText, MessageBoxIcon.Warning); return; }
             if (!WaitUntilClosed()) return;
 
             var backup = BackupSet.New(user);
@@ -295,7 +310,7 @@ namespace ModHibajavito
             }
             catch (UnauthorizedAccessException)
             {
-                RunElevated();
+                RunElevated(Program.ElevatedSwitch);
                 how = "rendszergazdai joggal beállítva";
                 FileOps.ProbeWrite(game.Mods);
             }
@@ -308,7 +323,7 @@ namespace ModHibajavito
             AttributeResult r = FileOps.ClearReadOnly(game.Root);
             if (r.Denied > 0 && !elevatedDone)
             {
-                RunElevated();
+                RunElevated(Program.ElevatedSwitch);
                 AttributeResult again = FileOps.ClearReadOnly(game.Root);
                 return "írásvédettség levéve rendszergazdai joggal" + (again.Denied > 0 ? ", " + again.Denied + " elemnél nem sikerült" : "");
             }
@@ -316,10 +331,10 @@ namespace ModHibajavito
             return r.Changed == 0 && !elevatedDone ? "egyetlen fájl vagy mappa sem volt írásvédett" : "írásvédettség levéve (" + r.Changed + " elem)";
         }
 
-        void RunElevated()
+        void RunElevated(string action)
         {
             BeginInvoke((Action)(() => Say("Ehhez rendszergazdai jog kell, a Windows most rákérdez.", Gold)));
-            var info = new ProcessStartInfo(Application.ExecutablePath, Program.ElevatedSwitch + " \"" + game.Root.TrimEnd('\\') + "\" " + WindowsIdentity.GetCurrent().User.Value) { Verb = "runas", UseShellExecute = true };
+            var info = new ProcessStartInfo(Application.ExecutablePath, action + " \"" + game.Root.TrimEnd('\\') + "\" " + WindowsIdentity.GetCurrent().User.Value) { Verb = "runas", UseShellExecute = true };
             using (Process p = Process.Start(info))
             {
                 p.WaitForExit();
@@ -340,7 +355,7 @@ namespace ModHibajavito
                 Process.Start("explorer.exe", "\"" + game.LaunchUri + "\"");
             }
             else Say("Indítsd el most kézzel az alapjátékot (NE az ArcaneMP-t).", Light);
-            Say("Várd meg a főmenüt és a shaderek betöltését, majd lépj ki a játékból. A program figyeli, mikor végzel.", Light);
+            Say("Várd meg a főmenüt és a shaderek betöltését, majd lépj ki a játékból. Karaktert még ne tölts be. A program figyeli, mikor végzel.", Light);
 
             waitingForGame = true;
             stopWaiting = false;
@@ -372,6 +387,52 @@ namespace ModHibajavito
                 Say("Ha a hiba megmarad, nyomd meg a „Modhiba kiolvasása”, majd a „Jelentés másolása” gombot, és küldd be a hibajelentő csatornába.", Light);
             }
             finally { waitingForGame = false; fixButton.Text = FixText; }
+        }
+
+        // ---- Modok kikapcsolása / Modok visszakapcsolása ----
+
+        async Task ToggleMods()
+        {
+            if (game == null) { Info(NoGameText, MessageBoxIcon.Warning); return; }
+            if (!WaitUntilClosed()) return;
+            int on = ModSwitch.On(game).Count, off = ModSwitch.Off(game).Count;
+            if (on == 0 && off == 0) { Info("Ebben a mappában nincsenek modok, ezért nincs mit kikapcsolni:\n" + game.Mods, MessageBoxIcon.Information); return; }
+
+            string question = on > 0
+                ? on + " mod van a játék mappájában. A kikapcsolás ide teszi át őket:\n   " + ModSwitch.OffDir(game) + "\n\nAkkor kell, ha a játék azt írja, hogy „Your mods were unable to be deactivated”, vagy ha mod nélküli karaktert szeretnél betölteni. Semmi nem törlődik.\n\nMielőtt újra csatlakozol az ArcaneMP szerverre, nyomd meg a „Modok visszakapcsolása” gombot.\n\nMehet?"
+                : "Ez visszateszi a(z) " + off + " kikapcsolt modot a játék mappájába:\n   " + game.Mods + "\n\nMehet?";
+            if (MessageBox.Show(this, question, Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            output.Clear();
+            await SwitchMods(on == 0);
+        }
+
+        async Task SwitchMods(bool turnOn)
+        {
+            Func<int> work = () => turnOn ? ModSwitch.TurnOn(game) : ModSwitch.TurnOff(game);
+            try
+            {
+                int n = await Task.Run(() =>
+                {
+                    try { return work(); }
+                    catch (UnauthorizedAccessException) { RunElevated(Program.ElevatedModsSwitch); return work(); }
+                });
+                Say("✔ " + n + (turnOn ? " mod visszakapcsolva." : " mod kikapcsolva."), Good);
+                int left = turnOn && Directory.Exists(ModSwitch.OffDir(game)) ? Directory.GetFileSystemEntries(ModSwitch.OffDir(game)).Length : 0;
+                if (left > 0) Say(left + " mod már a játékban volt, ezek másik példánya itt maradt: " + ModSwitch.OffDir(game), Gold);
+                Say(turnOn ? "Most indítsd el az ArcaneMP-t, és csatlakozz a szerverre." : "Most indítsd el az alapjátékot, és töltsd be a karakteredet.", Light);
+                if (!turnOn) Say("Mielőtt újra csatlakozol az ArcaneMP szerverre, zárd be a játékot, és nyomd meg a „Modok visszakapcsolása” gombot.", Gold);
+            }
+            catch (Exception e) when (GameLocator.IsFileError(e) || e is Win32Exception)
+            {
+                Say("✖ A modok áthelyezése nem sikerült: " + ModReader.Anonymize(e.Message, user), Bad);
+                Say("Zárj be minden programot, ami a mappát használhatja (játék, ArcaneMP, vírusirtó), majd nyomd meg újra a gombot. A már áthelyezett modok nem vesznek el.", Bad);
+            }
+        }
+
+        void UpdateModsButton()
+        {
+            try { modsButton.Text = game != null && ModSwitch.On(game).Count == 0 && ModSwitch.Off(game).Count > 0 ? ModsOnText : ModsOffText; }
+            catch (Exception e) when (GameLocator.IsFileError(e)) { modsButton.Text = ModsOffText; }
         }
 
         // ---- Játékállások ----
@@ -436,11 +497,11 @@ namespace ModHibajavito
         {
             if (busy) return;
             busy = true;
-            Button[] all = { gameBrowse, arcaneBrowse, readButton, fixButton, fullButton, restoreButton };
+            Button[] all = { gameBrowse, arcaneBrowse, readButton, fixButton, fullButton, modsButton, restoreButton };
             foreach (Button b in all) b.Enabled = false;
             try { await action(); }
             catch (Exception e) when (GameLocator.IsFileError(e) || e is Win32Exception) { Say("✖ Hiba: " + ModReader.Anonymize(e.Message, user), Bad); }
-            finally { busy = false; foreach (Button b in all) b.Enabled = true; }
+            finally { busy = false; foreach (Button b in all) b.Enabled = true; UpdateModsButton(); }
         }
 
         void BrowseGame()
@@ -468,7 +529,7 @@ namespace ModHibajavito
                 return d.ShowDialog(this) == DialogResult.OK ? d.SelectedPath : null;
         }
 
-        void SetGame(GameInstall g) { game = g; gameBox.Text = g == null ? "nem találtam meg, add meg kézzel" : g.Root + "   (" + g.Source + ")"; }
+        void SetGame(GameInstall g) { game = g; gameBox.Text = g == null ? "nem találtam meg, add meg kézzel" : g.Root + "   (" + g.Source + ")"; UpdateModsButton(); }
         void SetArcane(string dir) { arcaneDir = dir; arcaneBox.Text = dir ?? "nem találtam meg, add meg kézzel"; }
 
         void SetStep(int i, State s)
@@ -500,7 +561,7 @@ namespace ModHibajavito
 
         static Button MakeButton(string text, bool primary)
         {
-            var b = new Button { Text = text, AutoSize = true, FlatStyle = FlatStyle.Flat, Padding = new Padding(8, 3, 8, 3), Margin = new Padding(0, 0, 8, 0), BackColor = primary ? Gold : Panel, ForeColor = primary ? Color.Black : Light, UseVisualStyleBackColor = false };
+            var b = new Button { Text = text, AutoSize = true, FlatStyle = FlatStyle.Flat, Padding = new Padding(8, 3, 8, 3), Margin = new Padding(0, 0, 8, 8), BackColor = primary ? Gold : Panel, ForeColor = primary ? Color.Black : Light, UseVisualStyleBackColor = false };
             b.FlatAppearance.BorderColor = primary ? Gold : Color.FromArgb(84, 78, 104);
             return b;
         }

@@ -45,6 +45,18 @@ Közben létrehozza a `Mods` mappát, ha nincs, és leveszi az írásvédettség
 4. Leveszi az írásvédettséget a játék mappájáról.
 5. Elindítja az alapjátékot. Várd meg a shaderek betöltését, majd lépj ki belőle.
 
+### Modok ki- és visszakapcsolása
+
+Akkor kell, ha az alapjáték egy karakter betöltésekor ezt írja:
+
+```text
+Your mods were unable to be deactivated. Please manually delete your mods in the Hogwarts Legacy game folder before trying to load the character.
+```
+
+1. Lépj ki a játékból, és nyomd meg a **Modok kikapcsolása** gombot. A program a `Phoenix\Mods` tartalmát a mellette lévő `Phoenix\ModFixer-DisabledMods` mappába teszi. Semmit nem töröl.
+2. Indítsd el az alapjátékot, és töltsd be a karaktert.
+3. Mielőtt újra csatlakozol az ArcaneMP szerverre, nyomd meg a **Modok visszakapcsolása** gombot.
+
 ### Modhiba kiolvasása
 
 Kiírja a hibakódot és a hiányzó modokat. Semmit nem módosít. A **Jelentés másolása** gombbal beküldheted.

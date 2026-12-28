@@ -170,6 +170,10 @@ namespace ModHibajavito
             if (game != null)
             {
                 Section(sb, "Modok itt: " + game.Mods, ListMods(game.Mods), Directory.Exists(game.Mods) ? "a mappa üres" : "a mappa nem létezik");
+                int off = ModSwitch.Off(game).Count;
+                if (off > 0) sb.AppendLine("Kikapcsolt modok: " + off + " (" + ModSwitch.OffDir(game) + ")");
+                string parked = Path.Combine(game.Phoenix, "ArcaneMP-ParkedMods");
+                if (Directory.Exists(parked)) sb.AppendLine("Az ArcaneMP által félretett modok: " + Directory.GetDirectories(parked).Length + " (" + parked + ")");
                 foreach (string stray in GameLocator.StrayModsFolders(game))
                     Section(sb, "ROSSZ HELYEN lévő modok (a javítás átteszi a játék mellé): " + stray, ListMods(stray), "");
                 sb.AppendLine();

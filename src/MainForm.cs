@@ -13,7 +13,7 @@ namespace ModHibajavito
 {
     public sealed class MainForm : Form
     {
-        const string Title = "Hogwarts Legacy mod hibajavító";
+        const string Title = "Hogwarts Legacy mod hibajavító", FixText = "Automatikus javítás";
         static readonly Color Bg = Color.FromArgb(23, 21, 32), Panel = Color.FromArgb(34, 31, 47), Gold = Color.FromArgb(222, 184, 92),
             Light = Color.FromArgb(236, 232, 222), Dim = Color.FromArgb(160, 154, 172), Good = Color.FromArgb(120, 205, 130), Bad = Color.FromArgb(240, 120, 110);
         static readonly string[] BlockingProcesses = { "HogwartsLegacy", "ArcaneMPLauncher" };
@@ -28,7 +28,7 @@ namespace ModHibajavito
 
         readonly TextBox gameBox, arcaneBox;
         readonly RichTextBox output;
-        readonly Button gameBrowse, arcaneBrowse, readButton, fixButton, restoreButton, copyButton, backupButton;
+        readonly Button gameBrowse, arcaneBrowse, readButton, fixButton, fullButton, restoreButton, copyButton, backupButton;
         readonly Label[] steps;
         readonly string[] stepNames =
         {
@@ -37,8 +37,11 @@ namespace ModHibajavito
             "2. Phoenix\\Mods mappa létrehozása",
             "3. Dokumentumok mappa eltávolítása (mentéssel)",
             "4. Írásvédettség levétele",
-            "5. Első indítás, shaderek betöltése"
+            "5. Első indítás, shaderek betöltése",
+            "Letöltött modok bemásolása a játékba"
         };
+        const int StageStep = 6;
+        static readonly int[] StepOrder = { 0, StageStep, 1, 2, 3, 4, 5 };
 
         public MainForm()
         {
@@ -49,8 +52,8 @@ namespace ModHibajavito
             ForeColor = Light;
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96, 96);
-            ClientSize = new Size(900, 700);
-            MinimumSize = new Size(820, 620);
+            ClientSize = new Size(1040, 660);
+            MinimumSize = new Size(1040, 600);
             StartPosition = FormStartPosition.CenterScreen;
 
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, Padding = new Padding(18, 14, 18, 14) };
@@ -74,7 +77,8 @@ namespace ModHibajavito
             for (int i = 0; i < steps.Length; i++)
             {
                 steps[i] = new Label { AutoSize = true, Margin = new Padding(3, 4, 3, 4) };
-                list.Controls.Add(steps[i], i / 3, i % 3);
+                int place = Array.IndexOf(StepOrder, i);
+                list.Controls.Add(steps[i], place / 4, place % 4);
                 SetStep(i, State.Waiting);
             }
             layout.Controls.Add(list, 0, 4); layout.SetColumnSpan(list, 3);
@@ -83,22 +87,24 @@ namespace ModHibajavito
             layout.Controls.Add(output, 0, 5); layout.SetColumnSpan(output, 3);
 
             var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 12, 0, 0) };
-            fixButton = MakeButton("Javítás indítása", true);
+            fixButton = MakeButton(FixText, true);
+            fullButton = MakeButton("Teljes javítás (5 lépés)", false);
             readButton = MakeButton("Modhiba kiolvasása", false);
             copyButton = MakeButton("Jelentés másolása", false);
             restoreButton = MakeButton("Játékállások visszaállítása", false);
             backupButton = MakeButton("Mentések mappája", false);
-            buttons.Controls.AddRange(new Control[] { fixButton, readButton, copyButton, restoreButton, backupButton });
+            buttons.Controls.AddRange(new Control[] { fixButton, fullButton, readButton, copyButton, restoreButton, backupButton });
             layout.Controls.Add(buttons, 0, 6); layout.SetColumnSpan(buttons, 3);
 
             for (int i = 0; i < 7; i++) layout.RowStyles.Add(i == 5 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.AutoSize));
 
             gameBrowse.Click += (s, e) => BrowseGame();
             arcaneBrowse.Click += (s, e) => BrowseArcane();
-            readButton.Click += async (s, e) => await Guard(ReadReport);
-            fixButton.Click += async (s, e) => { if (busy) stopWaiting = true; else await Guard(Fix); };
+            readButton.Click += async (s, e) => await Guard(() => { output.Clear(); return ReadReport(); });
+            fixButton.Click += async (s, e) => { if (busy) stopWaiting = true; else await Guard(AutoFix); };
+            fullButton.Click += async (s, e) => await Guard(() => FullFix(""));
             restoreButton.Click += async (s, e) => await Guard(Restore);
-            copyButton.Click += (s, e) => { if (output.TextLength > 0) Clipboard.SetText(output.Text.Replace("\n", "\r\n")); };
+            copyButton.Click += (s, e) => CopyReport();
             backupButton.Click += (s, e) => { Directory.CreateDirectory(user.BackupRoot); Process.Start("explorer.exe", "\"" + user.BackupRoot + "\""); };
             Shown += async (s, e) => await Guard(Detect);
             FormClosing += (s, e) =>
@@ -136,26 +142,87 @@ namespace ModHibajavito
             if (game == null) Say("A Hogwarts Legacy mappáját nem találtam meg. Add meg fent a Tallózás gombbal.", Bad);
             SetStep(0, arcaneDir == null ? State.Failed : State.Done);
             lastReport = report;
+            output.SelectionStart = 0; // a hibakód legyen látható, ne a lista vége
+            output.ScrollToCaret();
         }
 
-        string lastReport;
+        string lastReport = "";
+
+        /// <summary>A kiolvasott hibát akkor is másolja, ha a javítás kimenete már felváltotta a képernyőn.</summary>
+        void CopyReport()
+        {
+            string shown = output.Text.Replace("\r\n", "\n");
+            string text = shown.Contains("=== MODHIBA") ? shown : lastReport.Replace("\r\n", "\n") + "\n" + shown;
+            if (text.Trim().Length > 0) Clipboard.SetText(text.Replace("\n", "\r\n"));
+        }
 
         // ---- Javítás ----
 
-        async Task Fix()
+        /// <summary>
+        /// Ha a modok letöltődtek, csak nem kerültek be a játékba, bemásolja őket: nem töröl és nem kell újra letölteni semmit.
+        /// Más hibánál, vagy ha ez már megtörtént, a teljes, 5 lépéses javítást ajánlja fel.
+        /// </summary>
+        async Task AutoFix()
+        {
+            if (game == null) { Info("Előbb add meg a játék mappáját a Tallózás gombbal.", MessageBoxIcon.Warning); return; }
+            if (!WaitUntilClosed()) return;
+
+            StagePlan plan = await Task.Run(() => ModStager.Plan(ModReader.ReadLogs(arcaneDir), user, game));
+            List<string> strays = await Task.Run(() => GameLocator.StrayModsFolders(game));
+            if (plan.ToCopy.Count == 0)
+            {
+                await FullFix(plan.AlreadyInPlace > 0
+                    ? "A naplóban szereplő modok már a helyükön vannak. Ha a csatlakozás ezután is hibát ad, a teljes javítás segíthet.\n\n"
+                    : "Nincs olyan letöltött mod, amit be lehetne másolni, ezért a teljes javítás következik.\n\n");
+                return;
+            }
+
+            string question = plan.ToCopy.Count + " mod letöltődött, de nem került be a játékba. Az automatikus javítás:\n\n"
+                + "• Létrehozza, ha nincs, és írhatóvá teszi: " + game.Mods + "\n"
+                + (strays.Count == 0 ? "" : "• A rossz helyen lévő modokat ide teszi át innen:\n   " + string.Join("\n   ", strays) + "\n")
+                + "• Leveszi az írásvédettséget itt: " + game.Root + "\n"
+                + "• Bemásolja a letöltött modokat (" + FileOps.HumanSize(plan.Bytes) + ").\n\n"
+                + "Nem töröl semmit, a játékállásaidhoz nem nyúl, és nem kell újra letölteni a modokat.\n\nMehet?";
+            if (MessageBox.Show(this, question, Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+            for (int i = 1; i < steps.Length; i++) SetStep(i, State.Waiting);
+            output.Clear();
+            Say("=== AUTOMATIKUS JAVÍTÁS ===", Gold);
+            var backup = BackupSet.New(user);
+            if (!await Step(2, () => PrepareMods(strays, Path.Combine(backup.Dir, "Mods_utkozes")))) return;
+            if (!await Step(4, () => ClearAttributes())) return;
+            if (!await Step(StageStep, () => StageMods(plan, Path.Combine(backup.Dir, "Mods_lecserelt")))) return;
+
+            if (plan.NotDownloaded.Count > 0) Say(plan.NotDownloaded.Count + " mod nincs letöltve, ezeket az ArcaneMP csatlakozáskor tölti le.", Gold);
+            Say("Most indítsd el az ArcaneMP-t, és csatlakozz a szerverre.", Good);
+            Say("Ha újra hibát kapsz, nyomd meg még egyszer az „Automatikus javítás” gombot.", Light);
+        }
+
+        string StageMods(StagePlan plan, string replacedDir)
+        {
+            int count = plan.ToCopy.Count;
+            ModStager.Copy(plan, game, replacedDir, n =>
+            {
+                if (n % 10 == 0 && n < count) BeginInvoke((Action)(() => Say("   " + n + " / " + count + " mod bemásolva...", Dim)));
+            });
+            return count + " mod bemásolva ide: " + game.Mods + " (" + FileOps.HumanSize(plan.Bytes) + ")";
+        }
+
+        async Task FullFix(string intro)
         {
             if (game == null) { Info("Előbb add meg a játék mappáját a Tallózás gombbal.", MessageBoxIcon.Warning); return; }
             if (!WaitUntilClosed()) return;
 
             var backup = BackupSet.New(user);
             List<string> strays = await Task.Run(() => GameLocator.StrayModsFolders(game));
-            string question = "A javítás ezeket fogja csinálni:\n\n"
+            string question = intro + "A teljes javítás ezeket fogja csinálni:\n\n"
                 + "• Áthelyezi a biztonsági mentésbe:\n   " + user.AppDataGame + "\n   " + user.DocumentsGame + "\n"
                 + "• Létrehozza, ha nincs: " + game.Mods + "\n"
                 + (strays.Count == 0 ? "" : "• A rossz helyen lévő modokat ide teszi át innen:\n   " + string.Join("\n   ", strays) + "\n")
                 + "• Leveszi az írásvédettséget itt: " + game.Root + "\n"
                 + "• Elindítja az alapjátékot.\n\n"
                 + "A sztori módú játékállásaid és a beállításaid is ezekben a mappákban vannak. Nem törlődnek, ide kerülnek:\n   " + backup.Dir + "\n\n"
+                + "A letöltött modok is a mentésbe kerülnek, ezért az ArcaneMP újra letölti őket.\n\n"
                 + "A játékállásokat a végén a „Játékállások visszaállítása” gombbal teheted vissza.\n\nMehet?";
             if (MessageBox.Show(this, question, Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
@@ -163,7 +230,8 @@ namespace ModHibajavito
             for (int i = 1; i < steps.Length; i++) SetStep(i, State.Waiting);
             await ReadReport(); // a kiolvasás az AppData eltávolítása előtt kell, utána már nem lenne meg minden
             string report = lastReport;
-            Say("=== JAVÍTÁS ===", Gold);
+            output.Clear(); // a kiolvasott hiba a mentésbe kerül, és a „Jelentés másolása” is tartalmazza
+            Say("=== TELJES JAVÍTÁS ===", Gold);
 
             if (!await Step(1, () => MoveAway(user.AppDataGame, backup.AppData))) return;
             if (!await Step(2, () => PrepareMods(strays, Path.Combine(backup.Dir, "Mods_utkozes")))) return;
@@ -180,17 +248,19 @@ namespace ModHibajavito
             {
                 string result = await Task.Run(work);
                 SetStep(i, State.Done);
-                Say("✔ " + i + ". lépés: " + result, Good);
+                Say("✔ " + StepLabel(i) + ": " + result, Good);
                 return true;
             }
             catch (Exception e) when (GameLocator.IsFileError(e) || e is Win32Exception || e is OperationCanceledException)
             {
                 SetStep(i, State.Failed);
-                Say("✖ " + i + ". lépés nem sikerült: " + ModReader.Anonymize(e.Message, user), Bad);
+                Say("✖ " + StepLabel(i) + " nem sikerült: " + ModReader.Anonymize(e.Message, user), Bad);
                 Say("A javítás itt megállt. Zárj be minden programot, ami a mappát használhatja (játék, ArcaneMP, OneDrive, vírusirtó), majd indítsd újra a javítást.", Bad);
                 return false;
             }
         }
+
+        static string StepLabel(int i) { return i == StageStep ? "Modok bemásolása" : i + ". lépés"; }
 
         string MoveAway(string source, string target)
         {
@@ -266,7 +336,7 @@ namespace ModHibajavito
 
             waitingForGame = true;
             stopWaiting = false;
-            fixButton.Text = "Várakozás kihagyása";
+            fixButton.Text = "Kihagyás";
             fixButton.Enabled = true;
             try
             {
@@ -293,7 +363,7 @@ namespace ModHibajavito
                 Say("Most indítsd el az ArcaneMP-t, és csatlakozz a szerverre.", Good);
                 Say("Ha a hiba megmarad, nyomd meg a „Modhiba kiolvasása”, majd a „Jelentés másolása” gombot, és küldd be a hibajelentő csatornába.", Light);
             }
-            finally { waitingForGame = false; fixButton.Text = "Javítás indítása"; }
+            finally { waitingForGame = false; fixButton.Text = FixText; }
         }
 
         // ---- Játékállások ----
@@ -358,7 +428,7 @@ namespace ModHibajavito
         {
             if (busy) return;
             busy = true;
-            Button[] all = { gameBrowse, arcaneBrowse, readButton, fixButton, restoreButton };
+            Button[] all = { gameBrowse, arcaneBrowse, readButton, fixButton, fullButton, restoreButton };
             foreach (Button b in all) b.Enabled = false;
             try { await action(); }
             catch (Exception e) when (GameLocator.IsFileError(e) || e is Win32Exception) { Say("✖ Hiba: " + ModReader.Anonymize(e.Message, user), Bad); }

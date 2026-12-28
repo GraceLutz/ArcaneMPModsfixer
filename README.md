@@ -14,21 +14,44 @@ ApplyModConfig returned Error_ModStageFailed (3) staging required mod(s)
 
 1. Zárd be a játékot és az ArcaneMP-t, majd indítsd el a programot.
 2. Ha nem találja meg a játékot vagy az ArcaneMP-t, add meg a mappájukat a **Tallózás** gombbal.
-3. Nyomd meg a **Javítás indítása** gombot. A program előbb kiírja, mit fog csinálni, és rákérdez.
-4. Amikor elindul az alapjáték, várd meg a shaderek betöltését, majd lépj ki belőle.
-5. Indítsd el az ArcaneMP-t, és csatlakozz a szerverre.
+3. Nyomd meg az **Automatikus javítás** gombot. A program előbb kiírja, mit fog csinálni, és rákérdez.
+4. Indítsd el az ArcaneMP-t, és csatlakozz a szerverre.
+
+Ha ezután is hibát kapsz, nyomd meg újra a gombot: ilyenkor a program a teljes javítást ajánlja fel.
 
 ## Mit csinál?
 
-- **Modhiba kiolvasása:** az `ArcaneMP.log` fájlból kiírja a hibakódot, a hibás sorokat és a modazonosítókat, és felsorolja a telepített modokat. Ez semmit nem módosít.
-- **1. és 3. lépés:** eltávolítja a `Hogwarts Legacy` mappát az AppData\Local és a Dokumentumok mappából.
-- **2. lépés:** létrehozza a `Phoenix\Mods` mappát a játék mellett, bármelyik meghajtón van. A rossz helyen (például a C: meghajtón) maradt `Phoenix\Mods` tartalmát átteszi ide.
-- **4. lépés:** leveszi az írásvédettséget a játék mappájáról.
-- **5. lépés:** elindítja az alapjátékot, és megvárja, amíg kilépsz belőle.
+### Automatikus javítás
+
+Az `Error_ModStageFailed` hibánál a modok letöltődnek, de nem kerülnek be a játékba. A program kiolvassa az `ArcaneMP.log` fájlból a hiányzó modokat, és bemásolja őket innen:
+
+```text
+Dokumentumok\Hogwarts Legacy\Mods\87986\<modazonosító>_<fájlazonosító>
+```
+
+ide:
+
+```text
+...\Hogwarts Legacy\Phoenix\Mods\<mod neve>
+```
+
+Közben létrehozza a `Mods` mappát, ha nincs, és leveszi az írásvédettséget. Nem töröl semmit, és nem kell újra letölteni a modokat. Akkor is működik, ha a játék nem a C: meghajtón van; a C:-n rossz helyen maradt `Phoenix\Mods` tartalmát átteszi a játék mellé.
+
+### Teljes javítás (5 lépés)
+
+1. Eltávolítja a `Hogwarts Legacy` mappát az AppData\Local mappából.
+2. Létrehozza a `Phoenix\Mods` mappát.
+3. Eltávolítja a `Hogwarts Legacy` mappát a Dokumentumok mappából. Ebben vannak a letöltött modok is, ezért az ArcaneMP újra letölti őket.
+4. Leveszi az írásvédettséget a játék mappájáról.
+5. Elindítja az alapjátékot. Várd meg a shaderek betöltését, majd lépj ki belőle.
+
+### Modhiba kiolvasása
+
+Kiírja a hibakódot és a hiányzó modokat. Semmit nem módosít. A **Jelentés másolása** gombbal beküldheted.
 
 ## Játékállások
 
-A sztori mentései az AppData mappában vannak (`Saved\SaveGames`). A program ezért nem törli a mappákat, hanem ide helyezi át őket:
+A sztori mentései az AppData mappában vannak (`Saved\SaveGames`). A teljes javítás ezért nem törli a mappákat, hanem ide helyezi át őket:
 
 ```text
 C:\Users\NÉV\HogwartsLegacy_Mentes

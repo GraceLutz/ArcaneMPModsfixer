@@ -15,6 +15,8 @@ namespace ModHibajavito
         public List<string> Problems = new List<string>();        // hibás / figyelmeztető modsorok
         public List<string> Info = new List<string>();            // egyéb modsorok
         public List<string> ModIds = new List<string>();          // CurseForge projektazonosítók a naplóból
+        public List<MissingMod> Missing = new List<MissingMod>(); // letöltött, de a Phoenix/Mods mappából hiányzó modok
+        public List<string> CacheRoots = new List<string>();      // a gyorsítótár útvonala, ha a napló kiírja
     }
 
     /// <summary>Kiolvassa a modhibát az ArcaneMP naplójából és felsorolja a telepített modokat. Semmit nem módosít.</summary>
@@ -25,6 +27,11 @@ namespace ModHibajavito
         static readonly Regex Code = new Regex(@"returned\s+(Error_\w+(?:\s*\(\d+\))?)|(Error_Mod\w+(?:\s*\(\d+\))?)");
         // 5-8 jegyű szám, ami nem útvonal, tizedes, méret vagy időtartam része.
         static readonly Regex ModId = new Regex(@"(?<![\w.\\/:-])(\d{5,8})(?![\w\\/:-]|\.\d|\s*(?:bytes?|[KMG]i?B|B|ms|s|sec)\b)", RegexOptions.IgnoreCase);
+
+        // Casual Professor Attire (1341446): Phoenix/Mods/CasualProfessorAttire is missing for installed file 6986408: ...
+        static readonly Regex MissingLine = new Regex(@"(?<name>\S.*?)\s*\((?<id>\d+)\):\s*Phoenix[\\/]Mods[\\/](?<folder>[^\\/:;]+?) is (?:(?!installed file).)*installed file (?<file>\d+)", RegexOptions.IgnoreCase);
+        static readonly Regex Prefix = new Regex(@"^(\s*\[[^\]]*\])+\s*");
+        static readonly Regex CacheRoot = new Regex(@"[A-Za-z]:[\\/][^'""<>|*?\r\n]*?[\\/]87986(?=[\\/'""\s]|$)");
 
         public static LogResult ReadLogs(string arcaneDir)
         {
@@ -49,7 +56,17 @@ namespace ModHibajavito
             foreach (string raw in lines)
             {
                 string line = raw.Trim();
+                Match cache = CacheRoot.Match(line);
+                if (cache.Success && !r.CacheRoots.Contains(cache.Value)) r.CacheRoots.Add(cache.Value);
                 if (!ModLine.IsMatch(line)) continue;
+
+                MatchCollection missing = MissingLine.Matches(Prefix.Replace(line, ""));
+                foreach (Match m in missing)
+                {
+                    r.Missing.RemoveAll(x => x.Id == m.Groups["id"].Value);
+                    r.Missing.Add(new MissingMod { Name = Regex.Replace(m.Groups["name"].Value, @"^.*(?:;|mod\(s\):?)\s*", ""), Id = m.Groups["id"].Value, Folder = m.Groups["folder"].Value, FileId = m.Groups["file"].Value });
+                }
+                if (missing.Count > 0 && !Code.IsMatch(line)) continue; // ezeket külön, összesítve írjuk ki
                 bool problem = ProblemLine.IsMatch(line);
                 AddLatest(problem ? r.Problems : r.Info, line);
 
@@ -57,8 +74,8 @@ namespace ModHibajavito
                 if (code.Success) r.ErrorCode = code.Groups[1].Success ? code.Groups[1].Value : code.Groups[2].Value;
                 foreach (Match id in ModId.Matches(line)) AddLatest(r.ModIds, id.Groups[1].Value);
             }
-            Trim(r.Problems, 25);
-            Trim(r.Info, 10);
+            Trim(r.Problems, MaxLines);
+            Trim(r.Info, 5);
             return r;
         }
 
@@ -92,6 +109,11 @@ namespace ModHibajavito
                 string name = Path.GetFileName(dir);
                 try
                 {
+                    if (name == ModStager.CurseForgeGameId)
+                    {
+                        result.Add(name + "  –  a letöltött modok gyorsítótára: " + Directory.GetDirectories(dir).Length + " mod  (" + FileOps.HumanSize(FileOps.Measure(dir).Bytes) + ")");
+                        continue;
+                    }
                     string plugin = Directory.GetFiles(dir, "*.uplugin", SearchOption.AllDirectories).FirstOrDefault();
                     string size = FileOps.HumanSize(FileOps.Measure(dir).Bytes);
                     if (plugin == null) { result.Add(name + "  (" + size + ", nincs benne .uplugin fájl, lehet, hogy hiányos)"); continue; }
@@ -132,7 +154,8 @@ namespace ModHibajavito
                 string hint = Explain(log);
                 if (hint != null) sb.AppendLine("Jelentése: " + hint);
                 sb.AppendLine();
-                sb.AppendLine("Modazonosítók a naplóban (CurseForge): " + (log.ModIds.Count == 0 ? "nem található" : string.Join(", ", log.ModIds)));
+                if (log.Missing.Count > 0) AppendMissing(sb, log, user, game);
+                else sb.AppendLine("Modazonosítók a naplóban (CurseForge): " + (log.ModIds.Count == 0 ? "nem található" : string.Join(", ", log.ModIds)));
                 Section(sb, "Hibás modsorok a naplóból", log.Problems, "nincs modhiba a naplóban");
                 if (log.Info.Count > 0) Section(sb, "További modsorok", log.Info, "");
             }
@@ -159,23 +182,39 @@ namespace ModHibajavito
             return Anonymize(sb.ToString(), user);
         }
 
+        static void AppendMissing(StringBuilder sb, LogResult log, UserFolders user, GameInstall game)
+        {
+            const int shown = 8;
+            sb.AppendLine("A napló szerint hiányzó modok: " + log.Missing.Count);
+            foreach (MissingMod m in log.Missing.Take(shown)) sb.AppendLine("  " + m.Name + " (" + m.Id + ")  ->  Phoenix\\Mods\\" + m.Folder);
+            if (log.Missing.Count > shown) sb.AppendLine("  ... és még " + (log.Missing.Count - shown));
+            if (game == null) return;
+
+            StagePlan plan = ModStager.Plan(log, user, game);
+            sb.AppendLine("Ebből letöltve, csak be kell másolni: " + plan.ToCopy.Count + " (" + FileOps.HumanSize(plan.Bytes) + ")");
+            sb.AppendLine("Már a helyén van: " + plan.AlreadyInPlace + ", nincs letöltve: " + plan.NotDownloaded.Count);
+        }
+
         public static string Explain(LogResult log)
         {
             string all = string.Join("\n", log.Problems);
             Func<string, bool> has = p => Regex.IsMatch(all, p, RegexOptions.IgnoreCase);
             if (has(@"disk space|not enough space|no space")) return "nincs elég szabad hely a meghajtón. Szabadíts fel helyet, a javítás ezen nem segít.";
             if (has(@"unstage queue|mods to remove on the next start")) return "az ArcaneMP nem tudta kiírni az eltávolítandó modok listáját.";
-            if (log.ErrorCode != null && log.ErrorCode.StartsWith("Error_ModStageFailed")) return "a játék nem tudta előkészíteni (staging) a szerver által kért modot. Erre való a javítás.";
+            if (log.ErrorCode != null && log.ErrorCode.StartsWith("Error_ModStageFailed")) return "a letöltött modok nem kerültek be a játék Phoenix\\Mods mappájába. Az automatikus javítás ezt pótolja.";
             if (has(@"timed out|did not answer|no download progress")) return "a CurseForge nem válaszolt, vagy megállt a letöltés. Próbáld meg később is.";
             return null;
         }
+
+        const int MaxLines = 10; // hogy a jelentés beférjen egy csevegőüzenetbe
 
         static void Section(StringBuilder sb, string title, List<string> lines, string empty)
         {
             sb.AppendLine();
             sb.AppendLine(title + ":");
             if (lines.Count == 0) sb.AppendLine("  " + empty);
-            foreach (string l in lines) sb.AppendLine("  " + l);
+            foreach (string l in lines.Take(MaxLines)) sb.AppendLine("  " + (l.Length > 400 ? l.Substring(0, 400) + "..." : l));
+            if (lines.Count > MaxLines) sb.AppendLine("  ... és még " + (lines.Count - MaxLines));
         }
 
         static void AppendSpace(StringBuilder sb, string what, string path)

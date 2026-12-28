@@ -53,46 +53,53 @@ namespace ModHibajavito
         public static LogResult Parse(IEnumerable<string> lines)
         {
             var r = new LogResult();
+            // Egy napló akár 10 MB is lehet, ezért a drága kifejezések csak a szóba jöhető sorokon futnak.
+            var problems = new LatestLines(); var info = new LatestLines(); var ids = new LatestLines();
+            var missingById = new Dictionary<string, MissingMod>();
             foreach (string raw in lines)
             {
                 string line = raw.Trim();
-                Match cache = CacheRoot.Match(line);
-                if (cache.Success && !r.CacheRoots.Contains(cache.Value)) r.CacheRoots.Add(cache.Value);
+                if (line.Contains(ModStager.CurseForgeGameId))
+                {
+                    Match cache = CacheRoot.Match(line);
+                    if (cache.Success && !r.CacheRoots.Contains(cache.Value)) r.CacheRoots.Add(cache.Value);
+                }
                 if (!ModLine.IsMatch(line)) continue;
 
-                MatchCollection missing = MissingLine.Matches(Prefix.Replace(line, ""));
+                List<Match> missing = line.IndexOf("installed file", StringComparison.OrdinalIgnoreCase) < 0 ? new List<Match>() : MissingLine.Matches(Prefix.Replace(line, "")).Cast<Match>().ToList();
                 foreach (Match m in missing)
                 {
-                    r.Missing.RemoveAll(x => x.Id == m.Groups["id"].Value);
-                    r.Missing.Add(new MissingMod { Name = Regex.Replace(m.Groups["name"].Value, @"^.*(?:;|mod\(s\):?)\s*", ""), Id = m.Groups["id"].Value, Folder = m.Groups["folder"].Value, FileId = m.Groups["file"].Value });
+                    missingById[m.Groups["id"].Value] = new MissingMod { Name = Regex.Replace(m.Groups["name"].Value, @"^.*(?:;|mod\(s\):?)\s*", ""), Id = m.Groups["id"].Value, Folder = m.Groups["folder"].Value, FileId = m.Groups["file"].Value };
                 }
                 if (missing.Count > 0 && !Code.IsMatch(line)) continue; // ezeket külön, összesítve írjuk ki
                 bool problem = ProblemLine.IsMatch(line);
-                AddLatest(problem ? r.Problems : r.Info, line);
+                (problem ? problems : info).Add(Stamp.Replace(line, ""), line);
 
                 Match code = Code.Match(line);
                 if (code.Success) r.ErrorCode = code.Groups[1].Success ? code.Groups[1].Value : code.Groups[2].Value;
-                foreach (Match id in ModId.Matches(line)) AddLatest(r.ModIds, id.Groups[1].Value);
+                foreach (Match id in ModId.Matches(line)) ids.Add(id.Groups[1].Value, id.Groups[1].Value);
             }
-            Trim(r.Problems, MaxLines);
-            Trim(r.Info, 5);
+            r.Problems = problems.Last(MaxLines);
+            r.Info = info.Last(5);
+            r.ModIds = ids.Last(200);
+            r.Missing = missingById.Values.ToList();
             return r;
         }
 
         static readonly Regex Stamp = new Regex(@"^(\[[\d:., \-T]+\]\s*)+");
 
-        /// <summary>Ismétlődő sorból csak a legutolsót tartja meg (az időbélyeg nem számít).</summary>
-        static void AddLatest(List<string> list, string value)
+        /// <summary>Ismétlődő sorból csak a legutolsót tartja meg (az időbélyeg nem számít), az előfordulás sorrendjében.</summary>
+        sealed class LatestLines
         {
-            string key = Stamp.Replace(value, "");
-            list.RemoveAll(v => Stamp.Replace(v, "") == key);
-            list.Add(value);
-            if (list.Count > 200) list.RemoveAt(0);
+            readonly Dictionary<string, KeyValuePair<int, string>> items = new Dictionary<string, KeyValuePair<int, string>>();
+            int count;
+
+            public void Add(string key, string line) { items[key] = new KeyValuePair<int, string>(count++, line); }
+
+            public List<string> Last(int max) { return items.Values.OrderByDescending(v => v.Key).Take(max).OrderBy(v => v.Key).Select(v => v.Value).ToList(); }
         }
 
-        static void Trim(List<string> list, int max) { if (list.Count > max) list.RemoveRange(0, list.Count - max); }
-
-        static IEnumerable<string> ReadShared(string file)
+        internal static IEnumerable<string> ReadShared(string file)
         {
             using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             using (var sr = new StreamReader(fs, Encoding.UTF8))

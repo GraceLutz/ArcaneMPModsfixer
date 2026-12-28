@@ -50,7 +50,20 @@ namespace ModHibajavito
             if (string.IsNullOrEmpty(dir)) return false;
             string phoenix = Path.Combine(dir, "Phoenix");
             return Directory.Exists(Path.Combine(phoenix, "Content"))
-                && Directory.Exists(Path.Combine(phoenix, "Binaries"));
+                && (Directory.Exists(Path.Combine(phoenix, "Binaries")) || File.Exists(Path.Combine(dir, GameExe)));
+        }
+
+        const string GameExe = "HogwartsLegacy.exe";
+
+        /// <summary>A megadott fájlból vagy mappából felfelé haladva megkeresi a játék főmappáját.</summary>
+        static string RootAbove(string path)
+        {
+            try
+            {
+                for (var d = new DirectoryInfo(path); d != null; d = d.Parent) if (IsGameRoot(d.FullName)) return d.FullName;
+            }
+            catch (Exception e) when (IsFileError(e)) { }
+            return null;
         }
 
         /// <summary>Kézi tallózásnál a főmappa, a Phoenix, vagy ezek szülője is elfogadható.</summary>
@@ -64,12 +77,84 @@ namespace ModHibajavito
             return known.FirstOrDefault(k => SamePath(k.Root, root)) ?? new GameInstall { Root = root, Source = "Kézi" };
         }
 
-        public static List<GameInstall> FindAll()
+        /// <summary>
+        /// Minden ismert telepítés. Az első az, amelyiket az ArcaneMP a naplója vagy a beállításai szerint használ,
+        /// utána a Steam, az Epic és az Xbox telepítései, végül a Windows által nyilvántartott útvonalak.
+        /// </summary>
+        public static List<GameInstall> FindAll(string arcaneDir)
         {
+            List<GameInstall> stores = Steam().Concat(Epic()).Concat(Xbox()).Where(g => IsGameRoot(g.Root)).ToList();
             var found = new List<GameInstall>();
-            foreach (var g in Steam().Concat(Epic()).Concat(Xbox()))
-                if (IsGameRoot(g.Root) && !found.Any(f => SamePath(f.Root, g.Root))) found.Add(g);
+            Action<string> add = root =>
+            {
+                if (root != null && !found.Any(f => SamePath(f.Root, root)))
+                    found.Add(stores.FirstOrDefault(g => SamePath(g.Root, root)) ?? new GameInstall { Root = root, Source = GuessSource(root), LaunchUri = LaunchUriFor(root) });
+            };
+            foreach (string path in ArcaneLocator.GamePathsMentioned(arcaneDir)) add(RootAbove(path));
+            foreach (GameInstall g in stores) add(g.Root);
+            foreach (string path in UninstallLocations().Concat(WindowsTraces.ExePaths(GameExe))) add(RootAbove(path));
             return found;
+        }
+
+        static string GuessSource(string root)
+        {
+            if (root.IndexOf(@"\steamapps\", StringComparison.OrdinalIgnoreCase) >= 0) return "Steam";
+            return Directory.Exists(Path.Combine(root, ".egstore")) ? "Epic" : "talált mappa";
+        }
+
+        /// <summary>Végignézi az összes meghajtót, amíg meg nem találja a játékot vagy le nem telik az idő.</summary>
+        public static GameInstall ScanDrives(TimeSpan limit)
+        {
+            string hit = null;
+            var clock = Stopwatch.StartNew();
+            System.Threading.Tasks.Parallel.ForEach(Drives(DriveType.Fixed, DriveType.Removable), drive =>
+            {
+                var queue = new Queue<KeyValuePair<string, int>>();
+                queue.Enqueue(new KeyValuePair<string, int>(drive, 0));
+                while (queue.Count > 0 && hit == null && clock.Elapsed < limit)
+                {
+                    var cur = queue.Dequeue();
+                    try
+                    {
+                        if (IsGameRoot(cur.Key)) { hit = cur.Key; return; }
+                        if (cur.Value >= 7) continue;
+                        foreach (var d in new DirectoryInfo(cur.Key).GetDirectories())
+                            if ((d.Attributes & FileAttributes.ReparsePoint) == 0 && !SkipNames.Contains(d.Name, StringComparer.OrdinalIgnoreCase))
+                                queue.Enqueue(new KeyValuePair<string, int>(d.FullName, cur.Value + 1));
+                    }
+                    catch (Exception e) when (IsFileError(e)) { }
+                }
+            });
+            return hit == null ? null : new GameInstall { Root = hit, Source = GuessSource(hit), LaunchUri = LaunchUriFor(hit) };
+        }
+
+        static string LaunchUriFor(string root) { return GuessSource(root) == "Steam" ? SteamUri : null; }
+
+        static readonly string[] SkipNames = { "Windows", "$Recycle.Bin", "System Volume Information", "WindowsApps", "node_modules", ".git", "ProgramData", "AppData", "Recovery", "HogwartsLegacy_Mentes" };
+
+        const string SteamUri = "steam://rungameid/" + SteamAppId;
+
+        /// <summary>A Windows „Telepített alkalmazások” listájában szereplő útvonal.</summary>
+        static IEnumerable<string> UninstallLocations()
+        {
+            var result = new List<string>();
+            foreach (RegistryHive hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })
+                foreach (RegistryView view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
+                    try
+                    {
+                        using (var root = RegistryKey.OpenBaseKey(hive, view))
+                        using (var list = root.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"))
+                            if (list != null)
+                                foreach (string name in list.GetSubKeyNames())
+                                    using (var app = list.OpenSubKey(name))
+                                    {
+                                        string title = app == null ? null : app.GetValue("DisplayName") as string;
+                                        string dir = app == null ? null : app.GetValue("InstallLocation") as string;
+                                        if (!string.IsNullOrEmpty(dir) && title != null && title.IndexOf("Hogwarts", StringComparison.OrdinalIgnoreCase) >= 0) result.Add(dir.Trim('"'));
+                                    }
+                    }
+                    catch (Exception e) when (IsFileError(e)) { }
+            return result;
         }
 
         /// <summary>
@@ -105,12 +190,14 @@ namespace ModHibajavito
                 Reg(Registry.CurrentUser, @"Software\Valve\Steam", "SteamPath"),
                 Reg(Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
                 Reg(Registry.LocalMachine, @"SOFTWARE\Valve\Steam", "InstallPath"),
+                ParentDir(Reg(Registry.CurrentUser, @"Software\Valve\Steam", "SteamExe")),
                 @"C:\Program Files (x86)\Steam"
             };
             foreach (string steam in steamDirs.Where(s => !string.IsNullOrEmpty(s)).Select(s => s.Replace('/', '\\')).Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 var libraries = new List<string> { steam };
-                libraries.AddRange(ParseLibraryFolders(ReadOrEmpty(Path.Combine(steam, "steamapps", "libraryfolders.vdf"))));
+                foreach (string sub in new[] { "steamapps", "config" })
+                    libraries.AddRange(ParseLibraryFolders(ReadOrEmpty(Path.Combine(steam, sub, "libraryfolders.vdf"))));
                 foreach (string lib in libraries.Distinct(StringComparer.OrdinalIgnoreCase))
                 {
                     string acf = ReadOrEmpty(Path.Combine(lib, "steamapps", "appmanifest_" + SteamAppId + ".acf"));
@@ -119,7 +206,7 @@ namespace ModHibajavito
                     {
                         Root = Path.Combine(lib, "steamapps", "common", m.Success ? m.Groups[1].Value : UserFolders.GameFolderName),
                         Source = "Steam",
-                        LaunchUri = "steam://rungameid/" + SteamAppId
+                        LaunchUri = SteamUri
                     };
                 }
             }
@@ -133,23 +220,41 @@ namespace ModHibajavito
                 .Where(p => p.Length > 2 && p[1] == ':').ToList();
         }
 
+        /// <summary>
+        /// Az Epic minden telepített játékát felsorolja két helyen: a Manifests mappa .item fájljaiban és a LauncherInstalled.dat fájlban.
+        /// A nevet nem nézzük, mert a hívó úgyis ellenőrzi, hogy a mappa tényleg a Hogwarts Legacy-e.
+        /// </summary>
         static IEnumerable<GameInstall> Epic()
         {
-            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"Epic\EpicGamesLauncher\Data\Manifests");
-            string[] items;
-            try { items = Directory.Exists(dir) ? Directory.GetFiles(dir, "*.item") : new string[0]; }
-            catch (Exception e) when (IsFileError(e)) { yield break; }
-
-            foreach (string item in items)
+            string common = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            var manifestDirs = new List<string>
             {
-                string json = ReadOrEmpty(item);
-                if (json.IndexOf(UserFolders.GameFolderName, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                Path.Combine(common, @"Epic\EpicGamesLauncher\Data\Manifests"),
+                Reg(Registry.CurrentUser, @"Software\Epic Games\EOS", "ModSdkMetadataDir")
+            };
+            foreach (string view in new[] { @"SOFTWARE\WOW6432Node\Epic Games\EpicGamesLauncher", @"SOFTWARE\Epic Games\EpicGamesLauncher" })
+            {
+                string data = Reg(Registry.LocalMachine, view, "AppDataPath");
+                if (!string.IsNullOrEmpty(data)) manifestDirs.Add(Path.Combine(data, "Manifests"));
+            }
+
+            var blocks = new List<string>();
+            foreach (string dir in manifestDirs.Where(d => !string.IsNullOrEmpty(d)).Select(d => d.Replace('/', '\\').TrimEnd('\\')).Distinct(StringComparer.OrdinalIgnoreCase))
+                try { if (Directory.Exists(dir)) blocks.AddRange(Directory.GetFiles(dir, "*.item").Select(ReadOrEmpty)); }
+                catch (Exception e) when (IsFileError(e)) { }
+            string installed = ReadOrEmpty(Path.Combine(common, @"Epic\UnrealEngineLauncher\LauncherInstalled.dat"));
+            blocks.AddRange(Regex.Matches(installed, @"\{[^{}]*\}").Cast<Match>().Select(m => m.Value));
+
+            foreach (string json in blocks)
+            {
                 string root = JsonString(json, "InstallLocation");
-                string ns = JsonString(json, "CatalogNamespace"), id = JsonString(json, "CatalogItemId"), app = JsonString(json, "AppName");
-                if (root == null) continue;
+                if (string.IsNullOrEmpty(root)) continue;
+                string ns = JsonString(json, "CatalogNamespace") ?? JsonString(json, "NamespaceId");
+                string id = JsonString(json, "CatalogItemId") ?? JsonString(json, "ItemId");
+                string app = JsonString(json, "AppName");
                 yield return new GameInstall
                 {
-                    Root = root.Replace('/', '\\'),
+                    Root = root.Replace('/', '\\').TrimEnd('\\'),
                     Source = "Epic",
                     LaunchUri = app == null ? null : "com.epicgames.launcher://apps/" + (ns != null && id != null ? ns + "%3A" + id + "%3A" : "") + app + "?action=launch&silent=true"
                 };
@@ -168,9 +273,11 @@ namespace ModHibajavito
             return m.Success ? Regex.Unescape(m.Groups[1].Value) : null;
         }
 
-        internal static List<string> FixedDrives()
+        internal static List<string> FixedDrives() { return Drives(DriveType.Fixed); }
+
+        static List<string> Drives(params DriveType[] types)
         {
-            return DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady).Select(d => d.RootDirectory.FullName).ToList();
+            return DriveInfo.GetDrives().Where(d => types.Contains(d.DriveType) && d.IsReady).Select(d => d.RootDirectory.FullName).ToList();
         }
 
         static string Reg(RegistryKey hive, string path, string name)
@@ -178,6 +285,8 @@ namespace ModHibajavito
             try { using (var k = hive.OpenSubKey(path)) return k == null ? null : k.GetValue(name) as string; }
             catch (Exception e) when (IsFileError(e)) { return null; }
         }
+
+        static string ParentDir(string file) { return string.IsNullOrEmpty(file) ? null : Path.GetDirectoryName(file.Replace('/', '\\')); }
 
         static string ReadOrEmpty(string file)
         {
@@ -208,7 +317,11 @@ namespace ModHibajavito
         public static string Find(UserFolders user, TimeSpan limit)
         {
             var hits = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (string dir in FromMuiCache()) if (IsClientDir(dir)) hits.Add(dir);
+            foreach (string exe in WindowsTraces.ExePaths(Launcher))
+            {
+                string dir = Path.GetDirectoryName(exe);
+                if (IsClientDir(dir)) hits.Add(dir);
+            }
 
             if (hits.Count == 0)
             {
@@ -222,22 +335,39 @@ namespace ModHibajavito
             return hits.OrderByDescending(h => File.Exists(LogPath(h)) ? File.GetLastWriteTimeUtc(LogPath(h)) : DateTime.MinValue).FirstOrDefault();
         }
 
-        static IEnumerable<string> FromMuiCache()
+        static readonly Regex GamePath = new Regex(@"[A-Za-z]:[\\/][^""'<>|*?\r\n]*?(?:[\\/]Phoenix(?=[\\/""'\s]|$)|HogwartsLegacy\.exe|[\\/]Hogwarts ?Legacy(?=[\\/""']|$))", RegexOptions.IgnoreCase);
+
+        /// <summary>
+        /// Az ArcaneMP naplójában és beállításaiban szereplő játékútvonalak, a legutóbb említett elöl.
+        /// Ez mutatja meg, hogy több telepítés közül melyiket használja.
+        /// </summary>
+        public static List<string> GamePathsMentioned(string clientDir)
         {
-            // A Windows itt tartja számon a korábban elindított programok útvonalát.
-            var dirs = new List<string>();
-            try
-            {
-                using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache"))
-                    if (k != null)
-                        foreach (string name in k.GetValueNames())
+            var paths = new List<string>();
+            if (clientDir == null) return paths;
+            string[] types = { ".json", ".ini", ".cfg", ".toml", ".xml", ".txt", ".log" };
+            var files = new List<FileInfo>();
+            foreach (string dir in new[] { clientDir, Path.Combine(clientDir, "config"), Path.Combine(clientDir, "data"), Path.Combine(clientDir, "logs") })
+                try { if (Directory.Exists(dir)) files.AddRange(new DirectoryInfo(dir).GetFiles().Where(f => types.Contains(f.Extension.ToLowerInvariant()) && f.Length < 20 << 20)); }
+                catch (Exception e) when (GameLocator.IsFileError(e)) { }
+
+            foreach (FileInfo file in files.OrderBy(f => f.LastWriteTimeUtc))
+                try
+                {
+                    foreach (string line in ModReader.ReadShared(file.FullName))
+                    {
+                        if (line.IndexOf("Phoenix", StringComparison.OrdinalIgnoreCase) < 0 && line.IndexOf("Hogwarts", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        foreach (Match m in GamePath.Matches(line.Replace(@"\\", @"\")))
                         {
-                            int i = name.IndexOf("\\" + Launcher, StringComparison.OrdinalIgnoreCase);
-                            if (i > 0) dirs.Add(name.Substring(0, i));
+                            string path = m.Value.Replace('/', '\\');
+                            paths.Remove(path);
+                            paths.Add(path);
                         }
-            }
-            catch (Exception e) when (GameLocator.IsFileError(e)) { }
-            return dirs;
+                    }
+                }
+                catch (Exception e) when (GameLocator.IsFileError(e)) { }
+            paths.Reverse();
+            return paths;
         }
 
         static void Search(string root, int depth, Stopwatch clock, TimeSpan limit, HashSet<string> hits)
@@ -257,6 +387,43 @@ namespace ModHibajavito
                 }
                 catch (Exception e) when (GameLocator.IsFileError(e)) { }
             }
+        }
+    }
+
+    /// <summary>A Windows több helyen megjegyzi a korábban elindított programok útvonalát; ezekből keres vissza egy exe-t.</summary>
+    static class WindowsTraces
+    {
+        public static List<string> ExePaths(string exe)
+        {
+            var found = new List<string>();
+            ValueNames(@"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache", exe, found);
+            ValueNames(@"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Compatibility Assistant\Store", exe, found);
+            try
+            {
+                using (var games = Registry.CurrentUser.OpenSubKey(@"System\GameConfigStore\Children"))
+                    if (games != null)
+                        foreach (string name in games.GetSubKeyNames())
+                            using (var game = games.OpenSubKey(name))
+                                if (game != null) Add(game.GetValue("MatchedExeFullPath") as string, exe, found);
+            }
+            catch (Exception e) when (GameLocator.IsFileError(e)) { }
+            return found;
+        }
+
+        static void ValueNames(string key, string exe, List<string> found)
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(key))
+                    if (k != null) foreach (string name in k.GetValueNames()) Add(name, exe, found);
+            }
+            catch (Exception e) when (GameLocator.IsFileError(e)) { }
+        }
+
+        static void Add(string text, string exe, List<string> found)
+        {
+            int i = text == null ? -1 : text.IndexOf("\\" + exe, StringComparison.OrdinalIgnoreCase);
+            if (i > 0) found.Add(text.Substring(0, i + 1 + exe.Length));
         }
     }
 }

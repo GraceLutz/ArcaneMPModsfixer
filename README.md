@@ -13,7 +13,7 @@ ApplyModConfig returned Error_ModStageFailed (3) staging required mod(s)
 ## Használat
 
 1. Zárd be a játékot és az ArcaneMP-t, majd indítsd el a programot.
-2. Ha nem találja meg a játékot vagy az ArcaneMP-t, add meg a mappájukat a **Tallózás** gombbal.
+2. A program megkeresi a játékot (Steam, Epic, Xbox, bármelyik meghajtón) és az ArcaneMP-t. Ha valamelyiket nem találja, add meg a mappáját a **Tallózás** gombbal.
 3. Nyomd meg az **Automatikus javítás** gombot. A program előbb kiírja, mit fog csinálni, és rákérdez.
 4. Indítsd el az ArcaneMP-t, és csatlakozz a szerverre.
 

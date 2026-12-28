@@ -120,11 +120,16 @@ namespace ModHibajavito
 
         async Task Detect()
         {
-            Say("A játék és az ArcaneMP keresése...", Dim);
-            installs = await Task.Run(() => GameLocator.FindAll());
-            SetGame(installs.FirstOrDefault());
-            if (installs.Count > 1) Say("Több telepítést is találtam, az elsőt választottam (" + game.Source + "). A Tallózással másikat is megadhatsz.", Gold);
+            Say("Az ArcaneMP és a játék keresése (Steam, Epic, Xbox)...", Dim);
             SetArcane(await Task.Run(() => ArcaneLocator.Find(user, TimeSpan.FromSeconds(20))));
+            installs = await Task.Run(() => GameLocator.FindAll(arcaneDir));
+            if (installs.Count == 0)
+            {
+                Say("A szokásos helyeken nincs meg. Átnézem az összes meghajtót, ez legfeljebb 1 perc...", Gold);
+                GameInstall scanned = await Task.Run(() => GameLocator.ScanDrives(TimeSpan.FromSeconds(60)));
+                if (scanned != null) installs.Add(scanned);
+            }
+            SetGame(installs.FirstOrDefault());
             output.Clear();
             await ReadReport();
         }
@@ -132,13 +137,16 @@ namespace ModHibajavito
         async Task ReadReport()
         {
             SetStep(0, State.Running);
+            Say("A napló és a modok olvasása...", Dim);
             string report = await Task.Run(() => ModReader.BuildReport(user, game, arcaneDir));
+            output.Clear();
             foreach (string line in report.TrimEnd().Split('\n'))
             {
                 string l = line.TrimEnd('\r');
                 Say(l, l.StartsWith("===") ? Gold : l.StartsWith("Utolsó hibakód") || l.StartsWith("FIGYELEM") ? Bad : Light);
             }
             Say("", Light);
+            if (installs.Count > 1) Say("Több telepítést is találtam: " + string.Join("; ", installs.Select(i => i.Root + " (" + i.Source + ")")) + ". Ha nem a felül látható a jó, válaszd ki a Tallózással.", Gold);
             if (game == null) Say("A Hogwarts Legacy mappáját nem találtam meg. Add meg fent a Tallózás gombbal.", Bad);
             SetStep(0, arcaneDir == null ? State.Failed : State.Done);
             lastReport = report;

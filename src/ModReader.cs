@@ -16,6 +16,7 @@ namespace ModHibajavito
         public List<string> Info = new List<string>();            // egyéb modsorok
         public List<string> ModIds = new List<string>();          // CurseForge projektazonosítók a naplóból
         public List<MissingMod> Missing = new List<MissingMod>(); // letöltött, de a Phoenix/Mods mappából hiányzó modok
+        public List<string> Blocked = new List<string>();         // modmappák, amelyeket az ArcaneMP nem tudott lecserélni
         public List<string> CacheRoots = new List<string>();      // a gyorsítótár útvonala, ha a napló kiírja
     }
 
@@ -30,6 +31,8 @@ namespace ModHibajavito
 
         // Casual Professor Attire (1341446): Phoenix/Mods/CasualProfessorAttire is missing for installed file 6986408: ...
         static readonly Regex MissingLine = new Regex(@"(?<name>\S.*?)\s*\((?<id>\d+)\):\s*Phoenix[\\/]Mods[\\/](?<folder>[^\\/:;]+?) is (?:(?!installed file).)*installed file (?<file>\d+)", RegexOptions.IgnoreCase);
+        // Couldn't copy Casual Professor Attire into C:\...\Phoenix\Mods\CasualProfessorAttire: ... is open in ArcaneMP Launcher.
+        static readonly Regex BlockedCopy = new Regex(@"couldn't copy [^;]*?[\\/]Phoenix[\\/]+Mods[\\/]+(?<folder>[^\\/:;]+):", RegexOptions.IgnoreCase);
         static readonly Regex Prefix = new Regex(@"^(\s*\[[^\]]*\])+\s*");
         static readonly Regex CacheRoot = new Regex(@"[A-Za-z]:[\\/][^'""<>|*?\r\n]*?[\\/]87986(?=[\\/'""\s]|$)");
 
@@ -65,6 +68,10 @@ namespace ModHibajavito
                     if (cache.Success && !r.CacheRoots.Contains(cache.Value)) r.CacheRoots.Add(cache.Value);
                 }
                 if (!ModLine.IsMatch(line)) continue;
+
+                if (line.IndexOf("copy", StringComparison.OrdinalIgnoreCase) >= 0)
+                    foreach (Match m in BlockedCopy.Matches(line))
+                        if (!r.Blocked.Contains(m.Groups["folder"].Value)) r.Blocked.Add(m.Groups["folder"].Value);
 
                 List<Match> missing = line.IndexOf("installed file", StringComparison.OrdinalIgnoreCase) < 0 ? new List<Match>() : MissingLine.Matches(Prefix.Replace(line, "")).Cast<Match>().ToList();
                 foreach (Match m in missing)
@@ -196,7 +203,7 @@ namespace ModHibajavito
         static void AppendMissing(StringBuilder sb, LogResult log, UserFolders user, GameInstall game)
         {
             const int shown = 8;
-            sb.AppendLine("A napló szerint hiányzó modok: " + log.Missing.Count);
+            sb.AppendLine("A napló szerint hiányzó vagy hiányos modok: " + log.Missing.Count);
             foreach (MissingMod m in log.Missing.Take(shown)) sb.AppendLine("  " + m.Name + " (" + m.Id + ")  ->  Phoenix\\Mods\\" + m.Folder);
             if (log.Missing.Count > shown) sb.AppendLine("  ... és még " + (log.Missing.Count - shown));
             if (game == null) return;
@@ -212,6 +219,7 @@ namespace ModHibajavito
             Func<string, bool> has = p => Regex.IsMatch(all, p, RegexOptions.IgnoreCase);
             if (has(@"disk space|not enough space|no space")) return "nincs elég szabad hely a meghajtón. Szabadíts fel helyet, a javítás ezen nem segít.";
             if (has(@"unstage queue|mods to remove on the next start")) return "az ArcaneMP nem tudta kiírni az eltávolítandó modok listáját.";
+            if (log.Blocked.Count > 0 && has(@"is open in")) return "az ArcaneMP még nyitva tartotta a modok fájljait, ezért félbemaradt a cseréjük. Az automatikus javítás bezárja az ArcaneMP-t, és pótolja ezeket a modokat.";
             if (log.ErrorCode != null && log.ErrorCode.StartsWith("Error_ModStageFailed")) return "a letöltött modok nem kerültek be a játék Phoenix\\Mods mappájába. Az automatikus javítás ezt pótolja.";
             if (has(@"timed out|did not answer|no download progress")) return "a CurseForge nem válaszolt, vagy megállt a letöltés. Próbáld meg később is.";
             return null;

@@ -10,8 +10,6 @@ namespace ModHibajavito
     public sealed class MissingMod
     {
         public string Name, Id, Folder, FileId;
-
-        public string CacheName { get { return Id + "_" + FileId; } }
     }
 
     public sealed class StageItem { public string Name, Folder, Source; public long Bytes; }
@@ -59,24 +57,50 @@ namespace ModHibajavito
         public static StagePlan Plan(LogResult log, UserFolders user, GameInstall game)
         {
             var plan = new StagePlan();
-            if (log == null || log.ErrorCode == null || !log.ErrorCode.StartsWith("Error_ModStageFailed")) return plan;
+            if (log == null) return plan;
 
-            List<string> roots = CacheRoots(user, game, log.CacheRoots);
-            // Ha a napló nem sorolja fel a modokat, a gyorsítótár összes letöltött modja számít.
-            IEnumerable<MissingMod> mods = log.Missing.Count > 0 ? log.Missing : AllCached(roots);
-            foreach (MissingMod mod in mods)
+            Dictionary<string, CachedMod> cached = Cached(CacheRoots(user, game, log.CacheRoots));
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (log.ErrorCode != null && log.ErrorCode.StartsWith("Error_ModStageFailed"))
             {
-                string source = roots.Select(r => PluginDir(Path.Combine(r, mod.CacheName))).FirstOrDefault(d => d != null);
-                string folder = mod.Folder ?? (source == null ? null : PluginName(source));
-                if (folder != null && !SafeFolder.IsMatch(folder)) folder = null; // a név a naplóból jön, útvonal nem lehet benne
+                // Ha a napló nem sorolja fel a modokat, a gyorsítótár összes letöltött modja számít.
+                IEnumerable<MissingMod> mods = log.Missing.Count > 0 ? log.Missing : cached.Select(c => new MissingMod { Id = c.Key, Name = c.Value.Folder, FileId = "0" });
+                foreach (MissingMod mod in mods)
+                {
+                    CachedMod copy;
+                    // A hiba óta frissülhetett a mod, ezért a legújabb letöltött példány számít.
+                    string source = cached.TryGetValue(mod.Id, out copy) && copy.FileId >= decimal.Parse(mod.FileId) ? copy.Source : null;
+                    string folder = mod.Folder ?? (source == null ? null : copy.Folder);
+                    if (folder != null && !SafeFolder.IsMatch(folder)) folder = null; // a név a naplóból jön, útvonal nem lehet benne
+                    if (folder != null) seen.Add(folder);
 
-                string target = folder == null ? null : Path.Combine(game.Mods, folder);
-                if (target != null && Directory.Exists(target) && (source == null ? PluginDir(target) != null : SameContent(source, target))) plan.AlreadyInPlace++;
-                else if (source == null || folder == null) plan.NotDownloaded.Add(mod.Name + " (" + mod.Id + ")");
-                else plan.ToCopy.Add(new StageItem { Name = mod.Name, Folder = folder, Source = source, Bytes = FileOps.Measure(source).Bytes });
+                    string target = folder == null ? null : Path.Combine(game.Mods, folder);
+                    if (target != null && Directory.Exists(target) && (source == null ? PluginDir(target) != null : SameContent(source, target))) plan.AlreadyInPlace++;
+                    else if (source == null || folder == null) plan.NotDownloaded.Add(mod.Name + " (" + mod.Id + ")");
+                    else plan.ToCopy.Add(Item(mod.Name, folder, source));
+                }
+            }
+
+            // Félbemaradt másolatok, és azok a mappák, amelyeket az ArcaneMP azért nem tudott lecserélni, mert ő maga tartotta nyitva.
+            foreach (string folder in Suspects(log, game).Where(f => !seen.Contains(f)))
+            {
+                CachedMod copy = cached.Values.FirstOrDefault(c => string.Equals(c.Folder, folder, StringComparison.OrdinalIgnoreCase));
+                string target = Path.Combine(game.Mods, folder);
+                if (copy == null) continue;
+                if (Directory.Exists(target) && SameContent(copy.Source, target)) plan.AlreadyInPlace++;
+                else plan.ToCopy.Add(Item(folder, folder, copy.Source));
             }
             return plan;
         }
+
+        /// <summary>A Phoenix\Mods hiányos mappái, és azok, amelyeket az ArcaneMP nem tudott lecserélni.</summary>
+        public static List<string> Suspects(LogResult log, GameInstall game)
+        {
+            IEnumerable<string> incomplete = Directory.Exists(game.Mods) ? Directory.GetDirectories(game.Mods).Where(d => PluginDir(d) == null).Select(Path.GetFileName) : new string[0];
+            return (log == null ? incomplete : log.Blocked.Concat(incomplete)).Where(f => SafeFolder.IsMatch(f)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        static StageItem Item(string name, string folder, string source) { return new StageItem { Name = name, Folder = folder, Source = source, Bytes = FileOps.Measure(source).Bytes }; }
 
         /// <summary>
         /// Előbb egy ideiglenes mappába másol, és csak a teljes, ellenőrzött példányt teszi a Mods mappába.
@@ -107,11 +131,22 @@ namespace ModHibajavito
             finally { if (Directory.Exists(temp)) Directory.Delete(temp, true); }
         }
 
-        static List<MissingMod> AllCached(IEnumerable<string> roots)
+        sealed class CachedMod { public decimal FileId; public string Source, Folder; }
+
+        static Dictionary<string, CachedMod> Cached(IEnumerable<string> roots)
         {
-            return roots.SelectMany(Directory.GetDirectories).Select(d => CacheDirName.Match(Path.GetFileName(d))).Where(m => m.Success)
-                .GroupBy(m => m.Groups[1].Value)
-                .Select(g => new MissingMod { Id = g.Key, Name = "mod", FileId = g.OrderByDescending(m => decimal.Parse(m.Groups[2].Value)).First().Groups[2].Value }).ToList();
+            var newest = new Dictionary<string, CachedMod>();
+            foreach (string dir in roots.SelectMany(Directory.GetDirectories))
+            {
+                Match m = CacheDirName.Match(Path.GetFileName(dir));
+                if (!m.Success) continue;
+                decimal file = decimal.Parse(m.Groups[2].Value);
+                CachedMod known;
+                if (newest.TryGetValue(m.Groups[1].Value, out known) && known.FileId >= file) continue;
+                string source = PluginDir(dir);
+                if (source != null) newest[m.Groups[1].Value] = new CachedMod { FileId = file, Source = source, Folder = PluginName(source) };
+            }
+            return newest;
         }
 
         /// <summary>Az a mappa, amelyben a .uplugin van: maga a mappa vagy egy közvetlen almappája.</summary>

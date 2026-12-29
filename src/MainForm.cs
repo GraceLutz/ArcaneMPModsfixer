@@ -190,7 +190,7 @@ namespace ModHibajavito
         {
             if (game == null) { Info(NoGameText, MessageBoxIcon.Warning); return; }
             DialogResult where = AskWhere();
-            if (where == DialogResult.Cancel || !WaitUntilClosed()) return;
+            if (where == DialogResult.Cancel || !await CloseRunning()) return;
             if (where == DialogResult.Yes) await FixForServer(); else await PlayBaseGame();
         }
 
@@ -336,7 +336,7 @@ namespace ModHibajavito
         async Task FullFix(string intro)
         {
             if (game == null) { Info(NoGameText, MessageBoxIcon.Warning); return; }
-            if (!WaitUntilClosed()) return;
+            if (!await CloseRunning()) return;
 
             var backup = BackupSet.New(user);
             List<string> strays = await Task.Run(() => GameLocator.StrayModsFolders(game));
@@ -355,11 +355,20 @@ namespace ModHibajavito
             for (int i = 1; i < steps.Length; i++) SetStep(i, State.Waiting);
             await ReadReport(); // a kiolvasás az AppData eltávolítása előtt kell, utána már nem lenne meg minden
             string report = lastReport;
+            LogResult log = await Task.Run(() => ModReader.ReadLogs(arcaneDir));
             output.Clear(); // a kiolvasott hiba a mentésbe kerül, és a „Jelentés másolása” is tartalmazza
             Say("=== TELJES JAVÍTÁS ===", Gold);
 
             if (!await Step(1, () => MoveAway(user.AppDataGame, backup.AppData))) return;
-            if (!await Step(2, () => PrepareMods(strays, Path.Combine(backup.Dir, "Mods_utkozes")))) return;
+            if (!await Step(2, () =>
+            {
+                string prepared = PrepareMods(strays, Path.Combine(backup.Dir, "Mods_utkozes"));
+                List<string> suspects = ModStager.Suspects(log, game);
+                int broken;
+                try { broken = ModSwitch.SetAside(game, suspects); }
+                catch (UnauthorizedAccessException) { RunElevated(Program.ElevatedModsSwitch); broken = ModSwitch.SetAside(game, suspects); }
+                return prepared + (broken > 0 ? ". Félretett hibás modok: " + broken : "");
+            })) return;
             if (!await Step(3, () => MoveAway(user.DocumentsGame, backup.Documents))) return;
             if (!await Step(4, () => ClearAttributes())) return;
             if (Directory.Exists(backup.Dir)) File.WriteAllText(Path.Combine(backup.Dir, "modhiba-jelentes.txt"), report, new System.Text.UTF8Encoding(true));
@@ -481,7 +490,7 @@ namespace ModHibajavito
         async Task ToggleMods()
         {
             if (game == null) { Info(NoGameText, MessageBoxIcon.Warning); return; }
-            if (!WaitUntilClosed()) return;
+            if (!await CloseRunning()) return;
             int on = ModSwitch.On(game).Count, off = ModSwitch.Off(game).Count;
             if (on == 0 && off == 0) { Info("Ebben a mappában nincsenek modok, ezért nincs mit kikapcsolni:\n" + game.Mods, MessageBoxIcon.Information); return; }
 
@@ -506,7 +515,7 @@ namespace ModHibajavito
                     catch (UnauthorizedAccessException) { RunElevated(Program.ElevatedModsSwitch); return work(); }
                 });
                 Say("✔ " + n + (turnOn ? " mod visszakapcsolva." : " mod kikapcsolva."), Good);
-                int left = turnOn && Directory.Exists(ModSwitch.OffDir(game)) ? Directory.GetFileSystemEntries(ModSwitch.OffDir(game)).Length : 0;
+                int left = turnOn ? ModSwitch.LeftOver(game) : 0;
                 if (left > 0) Say(left + " mod már a játékban volt, ezek másik példánya itt maradt: " + ModSwitch.OffDir(game), Gold);
                 return true;
             }
@@ -530,7 +539,7 @@ namespace ModHibajavito
         {
             List<BackupSet> sets = await Task.Run(() => BackupSet.WithSaves(user));
             if (sets.Count == 0) { Info("Nincs visszaállítható játékállás a mentésekben.", MessageBoxIcon.Information); return; }
-            if (!WaitUntilClosed()) return;
+            if (!await CloseRunning()) return;
             BackupSet chosen = ChooseBackup(sets);
             if (chosen == null) return;
             try
@@ -565,14 +574,34 @@ namespace ModHibajavito
 
         // ---- Segédek ----
 
-        bool WaitUntilClosed()
+        /// <summary>Rákérdezés után bezárja a játékot és az ArcaneMP-t: előbb szabályosan, és ha nem reagál, kényszerítve.</summary>
+        async Task<bool> CloseRunning()
         {
+            string[] running = BlockingProcesses.Where(IsRunning).ToArray();
+            if (running.Length == 0) return true;
+            if (MessageBox.Show(this, "Ez még fut: " + string.Join(", ", running) + "\n\nNyitva tartja a modok fájljait, ezért be kell zárni. Ami a játékban nincs elmentve, elvész.\n\nBezárjam most?", Title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return false;
+
+            Say("A játék és az ArcaneMP bezárása...", Light);
+            await Task.Run(() => { foreach (string name in running) Close(name); });
             while (true)
             {
-                string[] running = BlockingProcesses.Where(IsRunning).ToArray();
+                running = BlockingProcesses.Where(IsRunning).ToArray();
                 if (running.Length == 0) return true;
-                if (MessageBox.Show(this, "Előbb zárd be ezt: " + string.Join(", ", running) + "\n\nHa bezártad, nyomd meg az Ismét gombot.", Title, MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning) != DialogResult.Retry) return false;
+                if (MessageBox.Show(this, "Nem sikerült bezárni: " + string.Join(", ", running) + "\n\nZárd be kézzel (ha kell, a Feladatkezelőben), majd nyomd meg az Ismét gombot.", Title, MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning) != DialogResult.Retry) return false;
             }
+        }
+
+        static void Close(string name)
+        {
+            foreach (Process p in Process.GetProcessesByName(name))
+                using (p)
+                    try
+                    {
+                        if (p.CloseMainWindow() && p.WaitForExit(8000)) continue;
+                        p.Kill();
+                        p.WaitForExit(5000);
+                    }
+                    catch (Exception e) when (e is Win32Exception || e is InvalidOperationException) { }
         }
 
         static bool IsRunning(string name)

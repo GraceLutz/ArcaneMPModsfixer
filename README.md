@@ -6,6 +6,7 @@ Windows-program az ArcaneMP szerverekhez való csatlakozáskor jelentkező modte
 ApplyModConfig returned Error_ModStageFailed (3) staging required mod(s)
 Couldn't install required mod(s): ...
 Couldn't copy ... into ...\Phoenix\Mods\...: ... is open in ArcaneMP Launcher.
+Not enough disk space for ...: needs 305 MB, 237 MB free in ...
 ```
 
 **Letöltés:** [HogwartsLegacy-ModHibajavito.exe](https://github.com/GraceLutz/ArcaneMPModsfixer/raw/main/HogwartsLegacy-ModHibajavito.exe). Telepíteni nem kell. Windows 10 vagy 11 szükséges hozzá.
@@ -38,15 +39,17 @@ ide:
 ...\Hogwarts Legacy\Phoenix\Mods\<mod neve>
 ```
 
-Közben létrehozza a `Mods` mappát, ha nincs, és leveszi az írásvédettséget. Nem töröl semmit, és nem kell újra letölteni a modokat. Akkor is működik, ha a játék nem a C: meghajtón van; a C:-n rossz helyen maradt `Phoenix\Mods` tartalmát átteszi a játék mellé.
+Közben létrehozza a `Mods` mappát, ha nincs, és leveszi az írásvédettséget. Nem kell újra letölteni a modokat. Akkor is működik, ha a játék nem a C: meghajtón van; a C:-n rossz helyen maradt `Phoenix\Mods` tartalmát átteszi a játék mellé.
 
 Ha a játék vagy az ArcaneMP még fut (akár a háttérben ragadva), a program rákérdez, majd bezárja, mert nyitva tartja a modok fájljait. A félbemaradt modmappákat teljes példányra cseréli.
+
+Hogy legyen hely, törli a modok régi, fölösleges példányait: a régebbi letöltéseket és a korábbi javítások mentésében maradt modokat. Csak azt törli, amiből megvan ugyanaz vagy egy újabb példány. A játékállásokhoz nem nyúl. Ha így sincs elég hely, kiírja, melyik meghajtón mennyi hiányzik.
 
 ### Teljes javítás (5 lépés)
 
 1. Eltávolítja a `Hogwarts Legacy` mappát az AppData\Local mappából.
 2. Létrehozza a `Phoenix\Mods` mappát, és a hibás modokat félreteszi a `Phoenix\ModFixer-DisabledMods\_old` mappába.
-3. Eltávolítja a `Hogwarts Legacy` mappát a Dokumentumok mappából. Ebben vannak a letöltött modok is, ezért az ArcaneMP újra letölti őket.
+3. Eltávolítja a `Hogwarts Legacy` mappát a Dokumentumok mappából. Ebben vannak a letöltött modok is, ezért az ArcaneMP újra letölti őket. Ha nincs hely a letöltött modok mentésére, a program előre szól, és törli őket.
 4. Leveszi az írásvédettséget a játék mappájáról.
 5. Elindítja az alapjátékot. Várd meg a shaderek betöltését, majd lépj ki belőle. Ezután a program visszateszi a játékállásaidat, és elindítja az ArcaneMP-t.
 

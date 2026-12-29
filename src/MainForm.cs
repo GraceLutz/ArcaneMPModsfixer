@@ -184,7 +184,7 @@ namespace ModHibajavito
 
         /// <summary>
         /// Az egyetlen fő gomb. Csak azt kérdezi meg, hol jött a hiba, a többit magától elvégzi: kijavítja vagy félreteszi a modokat,
-        /// elindítja a megfelelő programot, és visszateszi a modokat, amikor megint kellenek. Semmit nem töröl.
+        /// elindítja a megfelelő programot, és visszateszi a modokat, amikor megint kellenek. Csak a modok régi, fölösleges példányait törli.
         /// </summary>
         async Task AutoFix()
         {
@@ -198,14 +198,16 @@ namespace ModHibajavito
 
         async Task FixForServer()
         {
-            if (serverFixed) { serverFixed = false; await FullFix("Az automatikus javítás már lefutott. Ha azóta is hibát kapsz, a teljes javítás következik.\n\n"); return; }
+            LogResult log = await Task.Run(() => ModReader.ReadLogs(arcaneDir));
+            if (serverFixed && OldMods.Shortage(log, user, game) == null) { serverFixed = false; await FullFix("Az automatikus javítás már lefutott. Ha azóta is hibát kapsz, a teljes javítás következik.\n\n"); return; }
 
             for (int i = 1; i < steps.Length; i++) SetStep(i, State.Waiting);
             output.Clear();
             Say("=== AUTOMATIKUS JAVÍTÁS: SZERVER ===", Gold);
             if (ModSwitch.Off(game).Count > 0 && !await SwitchMods(true)) return;
 
-            StagePlan plan = await Task.Run(() => ModStager.Plan(ModReader.ReadLogs(arcaneDir), user, game));
+            await DeleteOldMods(log);
+            StagePlan plan = await Task.Run(() => ModStager.Plan(log, user, game));
             List<string> strays = await Task.Run(() => GameLocator.StrayModsFolders(game));
             var backup = BackupSet.New(user);
             if (!await Step(2, () => PrepareMods(strays, Path.Combine(backup.Dir, "Mods_utkozes")))) return;
@@ -214,9 +216,27 @@ namespace ModHibajavito
                 : ModSwitch.On(game).Count > 0 ? "a letöltött modok már a helyükön vannak" : "nincs bemásolható letöltött mod, az ArcaneMP tölti le őket")) return;
 
             if (plan.NotDownloaded.Count > 0) Say(plan.NotDownloaded.Count + " mod nincs letöltve, ezeket az ArcaneMP csatlakozáskor tölti le.", Gold);
+            if (OldMods.Shortage(log, user, game) != null) await DeleteOldMods(log);
+            string shortage = OldMods.Shortage(log, user, game);
+            if (shortage != null)
+            {
+                Say("Nincs elég szabad hely: " + shortage, Bad);
+                Info("Még mindig nincs elég szabad hely a modoknak.\n\n" + shortage + "\n\nTörölj vagy helyezz át valamit erről a meghajtóról (a Windows Gépház > Rendszer > Tárhely megmutatja, mi foglalja a helyet), majd nyomd meg újra az „Automatikus javítás” gombot.", MessageBoxIcon.Warning);
+                return;
+            }
             serverFixed = true;
             StartArcane();
             Say("Ha újra hibát kapsz, nyomd meg még egyszer az „Automatikus javítás” gombot.", Light);
+        }
+
+        async Task DeleteOldMods(LogResult log)
+        {
+            Say("Régi modpéldányok törlése...", Dim);
+            OldMods.Result r;
+            try { r = await Task.Run(() => OldMods.Delete(OldMods.Find(log, user, game))); }
+            catch (Exception e) when (GameLocator.IsFileError(e)) { Say("A régi modpéldányokat nem sikerült átnézni: " + ModReader.Anonymize(e.Message, user), Gold); return; }
+            if (r.Deleted > 0) Say("✔ Régi modpéldányok törölve: " + r.Deleted + " (" + FileOps.HumanSize(r.Bytes) + " szabadult fel)", Good);
+            if (r.Failed > 0) Say(r.Failed + " régi modpéldányt nem sikerült törölni, mert egy program használja.", Gold);
         }
 
         bool playingBaseGame;
@@ -340,6 +360,9 @@ namespace ModHibajavito
 
             var backup = BackupSet.New(user);
             List<string> strays = await Task.Run(() => GameLocator.StrayModsFolders(game));
+            LogResult log = await Task.Run(() => ModReader.ReadLogs(arcaneDir));
+            string cache = Path.Combine(user.DocumentsGame, "Mods", ModStager.CurseForgeGameId);
+            bool tight = await Task.Run(() => OldMods.TooTightToKeep(cache, log, user, game));
             string question = intro + "A teljes javítás ezeket fogja csinálni:\n\n"
                 + "• Áthelyezi a biztonsági mentésbe:\n   " + user.AppDataGame + "\n   " + user.DocumentsGame + "\n"
                 + "• Létrehozza, ha nincs: " + game.Mods + "\n"
@@ -347,7 +370,8 @@ namespace ModHibajavito
                 + "• Leveszi az írásvédettséget itt: " + game.Root + "\n"
                 + "• Elindítja az alapjátékot.\n\n"
                 + "A sztori módú játékállásaid és a beállításaid is ezekben a mappákban vannak. Nem törlődnek, ide kerülnek:\n   " + backup.Dir + "\n\n"
-                + "A letöltött modok is a mentésbe kerülnek, ezért az ArcaneMP újra letölti őket.\n\n"
+                + (tight ? "Nincs elég szabad hely ahhoz, hogy a letöltött modokból is maradjon mentés, ezért ezek TÖRLŐDNEK, és az ArcaneMP újra letölti őket.\n\n"
+                    : "A letöltött modok is a mentésbe kerülnek, ezért az ArcaneMP újra letölti őket.\n\n")
                 + "A játékállásaidat a végén a program magától visszateszi.\n\nMehet?";
             if (MessageBox.Show(this, question, Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
@@ -355,10 +379,10 @@ namespace ModHibajavito
             for (int i = 1; i < steps.Length; i++) SetStep(i, State.Waiting);
             await ReadReport(); // a kiolvasás az AppData eltávolítása előtt kell, utána már nem lenne meg minden
             string report = lastReport;
-            LogResult log = await Task.Run(() => ModReader.ReadLogs(arcaneDir));
             output.Clear(); // a kiolvasott hiba a mentésbe kerül, és a „Jelentés másolása” is tartalmazza
             Say("=== TELJES JAVÍTÁS ===", Gold);
 
+            await DeleteOldMods(log);
             if (!await Step(1, () => MoveAway(user.AppDataGame, backup.AppData))) return;
             if (!await Step(2, () =>
             {
@@ -369,7 +393,11 @@ namespace ModHibajavito
                 catch (UnauthorizedAccessException) { RunElevated(Program.ElevatedModsSwitch); broken = ModSwitch.SetAside(game, suspects); }
                 return prepared + (broken > 0 ? ". Félretett hibás modok: " + broken : "");
             })) return;
-            if (!await Step(3, () => MoveAway(user.DocumentsGame, backup.Documents))) return;
+            if (!await Step(3, () =>
+            {
+                if (tight) OldMods.Delete(new[] { cache });
+                return MoveAway(user.DocumentsGame, backup.Documents);
+            })) return;
             if (!await Step(4, () => ClearAttributes())) return;
             if (Directory.Exists(backup.Dir)) File.WriteAllText(Path.Combine(backup.Dir, "modhiba-jelentes.txt"), report, new System.Text.UTF8Encoding(true));
             await FirstLaunch(backup);

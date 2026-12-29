@@ -12,6 +12,8 @@ namespace ModHibajavito
 
         public static string OffDir(GameInstall game) { return Path.Combine(game.Phoenix, "ModFixer-DisabledMods"); } // a program magyar és angol változatában ugyanez a név
 
+        internal static string OldDir(GameInstall game) { return Path.Combine(OffDir(game), OldCopies); }
+
         public static List<string> On(GameInstall game) { return Names(game.Mods); }
 
         /// <summary>Azok a kikapcsolt modok, amelyek most nincsenek a Phoenix\Mods mappában.</summary>

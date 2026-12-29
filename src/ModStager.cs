@@ -12,6 +12,8 @@ namespace ModHibajavito
         public string Name, Id, Folder, FileId;
     }
 
+    public sealed class CachedMod { public decimal FileId; public string Source, Folder; }
+
     public sealed class StageItem { public string Name, Folder, Source; public long Bytes; }
 
     public sealed class StagePlan
@@ -50,7 +52,7 @@ namespace ModHibajavito
             if (Directory.Exists(user.BackupRoot))
                 bases.AddRange(Directory.GetDirectories(user.BackupRoot).OrderByDescending(d => d).Select(d => new BackupSet { Dir = d }.Documents));
 
-            return fromLog.Concat(bases.Select(b => Path.Combine(b, "Mods", CurseForgeGameId)))
+            return fromLog.Select(Path.GetFullPath).Concat(bases.Select(b => Path.Combine(b, "Mods", CurseForgeGameId)))
                 .Distinct(StringComparer.OrdinalIgnoreCase).Where(Directory.Exists).ToList();
         }
 
@@ -131,26 +133,29 @@ namespace ModHibajavito
             finally { if (Directory.Exists(temp)) Directory.Delete(temp, true); }
         }
 
-        sealed class CachedMod { public decimal FileId; public string Source, Folder; }
+        internal static bool SplitCacheName(string dir, out string id, out decimal file)
+        {
+            Match m = CacheDirName.Match(Path.GetFileName(dir));
+            id = m.Groups[1].Value;
+            file = 0;
+            return m.Success && decimal.TryParse(m.Groups[2].Value, out file);
+        }
 
-        static Dictionary<string, CachedMod> Cached(IEnumerable<string> roots)
+        internal static Dictionary<string, CachedMod> Cached(IEnumerable<string> roots)
         {
             var newest = new Dictionary<string, CachedMod>();
             foreach (string dir in roots.SelectMany(Directory.GetDirectories))
             {
-                Match m = CacheDirName.Match(Path.GetFileName(dir));
-                if (!m.Success) continue;
-                decimal file = decimal.Parse(m.Groups[2].Value);
-                CachedMod known;
-                if (newest.TryGetValue(m.Groups[1].Value, out known) && known.FileId >= file) continue;
+                string id; decimal file; CachedMod known;
+                if (!SplitCacheName(dir, out id, out file) || newest.TryGetValue(id, out known) && known.FileId >= file) continue;
                 string source = PluginDir(dir);
-                if (source != null) newest[m.Groups[1].Value] = new CachedMod { FileId = file, Source = source, Folder = PluginName(source) };
+                if (source != null) newest[id] = new CachedMod { FileId = file, Source = source, Folder = PluginName(source) };
             }
             return newest;
         }
 
         /// <summary>Az a mappa, amelyben a .uplugin van: maga a mappa vagy egy közvetlen almappája.</summary>
-        static string PluginDir(string dir)
+        internal static string PluginDir(string dir)
         {
             if (!Directory.Exists(dir)) return null;
             return new[] { dir }.Concat(Directory.GetDirectories(dir)).FirstOrDefault(d => Directory.GetFiles(d, "*.uplugin").Length > 0);

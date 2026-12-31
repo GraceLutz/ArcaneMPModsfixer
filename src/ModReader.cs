@@ -188,6 +188,7 @@ namespace ModHibajavito
         {
             var sb = new StringBuilder();
             sb.AppendLine("=== MODHIBA KIOLVASÁSA (" + DateTime.Now.ToString("yyyy.MM.dd. HH:mm") + ") ===");
+            sb.AppendLine("Programváltozat: " + Updater.Current);
 
             List<string> blocked = FolderProtection.Blocked(game, arcaneDir);
             LogResult log = null;

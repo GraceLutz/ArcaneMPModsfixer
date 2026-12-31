@@ -25,6 +25,10 @@ The local mod library (GetInstalledMods) didn't load in 60 s
 
 Ha a szerveren ezután is hibát kapsz, nyomd meg újra a gombot: ilyenkor a program a teljes javítást ajánlja fel.
 
+## Frissítés
+
+A program az 1.8-as változattól magától frissül: induláskor megnézi a GitHubon, van-e újabb, letölti, és újraindul. Internet nélkül is működik, ilyenkor a meglévő változat fut. Az 1.7-es vagy régebbi változatot még egyszer kézzel kell letölteni.
+
 ## Mit csinál?
 
 ### Automatikus javítás: szerver

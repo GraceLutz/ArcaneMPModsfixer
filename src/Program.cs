@@ -17,7 +17,7 @@ namespace ModHibajavito
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new MainForm());
+            Application.Run(new MainForm(args.Length == 1 && args[0] == Updater.UpdatedSwitch));
             return 0;
         }
 

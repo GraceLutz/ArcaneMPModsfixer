@@ -158,6 +158,20 @@ namespace ModHibajavito
             return new BackupSet { Dir = Path.Combine(user.BackupRoot, DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss")) };
         }
 
+        /// <summary>Ebbe a mentésbe teszi a modkezelő nyilvántartását, hogy a játék ne higgye telepítettnek a törölt modokat.</summary>
+        public int TakeModState(UserFolders user)
+        {
+            var records = new[] { new { Dir = Path.Combine(user.AppDataGame, "Mods", "UserData"), Name = "library.json" }, new { Dir = Path.Combine(user.AppDataGame, "Saved"), Name = "ModOperations.sav" } };
+            List<string> files = records.Where(r => Directory.Exists(r.Dir)).SelectMany(r => Directory.GetFiles(r.Dir, r.Name, SearchOption.AllDirectories)).ToList();
+            foreach (string file in files)
+            {
+                string target = Path.Combine(AppData, file.Substring(user.AppDataGame.Length + 1));
+                Directory.CreateDirectory(Path.GetDirectoryName(target));
+                File.Move(file, target);
+            }
+            return files.Count;
+        }
+
         /// <summary>Azok a mentések, amelyekben van visszaállítható játékállás; a legújabb az első.</summary>
         public static List<BackupSet> WithSaves(UserFolders user)
         {

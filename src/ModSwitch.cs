@@ -45,15 +45,6 @@ namespace ModHibajavito
             return names.Count;
         }
 
-        /// <summary>Végleg félreteszi a modokat, hogy az ArcaneMP elölről telepíthesse őket.</summary>
-        public static int SetAside(GameInstall game, IEnumerable<string> names)
-        {
-            List<string> present = names.Where(n => Exists(Path.Combine(game.Mods, n))).ToList();
-            string old = Path.Combine(OffDir(game), OldCopies, DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss"));
-            foreach (string name in present) Move(Path.Combine(game.Mods, name), Path.Combine(old, name));
-            return present.Count;
-        }
-
         /// <summary>Azok a kikapcsolt példányok, amelyek azért maradtak itt, mert a játékban már megvolt a mod.</summary>
         public static int LeftOver(GameInstall game) { return Names(OffDir(game)).Count; }
 

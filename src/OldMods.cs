@@ -5,7 +5,7 @@ using System.Linq;
 
 namespace ModHibajavito
 {
-    /// <summary>Törli a modok régi példányait, de csak ott, ahol megvan ugyanaz vagy egy újabb, teljes példány. A mentésekhez és a Phoenix\Mods modjaihoz nem nyúl.</summary>
+    /// <summary>Modokat töröl: a régi példányokat ott, ahol megvan ugyanaz vagy egy újabb, teljes példány, vagy kérésre az összes modot. A játékállásokhoz nem nyúl.</summary>
     public static class OldMods
     {
         public sealed class Result { public int Deleted, Failed; public long Bytes; }
@@ -31,6 +31,25 @@ namespace ModHibajavito
             return old;
         }
 
+        /// <summary>Minden mod: a játékban lévők, a kikapcsoltak, a letöltöttek és a korábbi mentésekben maradtak.</summary>
+        public static List<string> All(LogResult log, UserFolders user, GameInstall game, IEnumerable<string> strays)
+        {
+            IEnumerable<string> full = new[] { game.Mods }.Concat(strays).Concat(ModStager.CacheRoots(user, game, log == null ? new List<string>() : log.CacheRoots));
+            IEnumerable<string> whole = Subfolders(user.BackupRoot).SelectMany(b => new[] { Path.Combine(b, "Mods_lecserelt"), Path.Combine(b, "Mods_utkozes") }).Concat(new[] { ModSwitch.OffDir(game) });
+            return full.Where(Directory.Exists).SelectMany(Directory.GetFileSystemEntries).Concat(whole.Where(Directory.Exists)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        public static long Size(IEnumerable<string> paths)
+        {
+            return paths.Sum(p =>
+            {
+                try { return File.Exists(p) ? new FileInfo(p).Length : IsLink(p) ? 0 : FileOps.Measure(p).Bytes; }
+                catch (Exception e) when (GameLocator.IsFileError(e)) { return 0; } // egyetlen olvashatatlan fájl miatt nem állhat le a javítás
+            });
+        }
+
+        static bool IsLink(string path) { return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0; }
+
         static IEnumerable<string> Outdated(string root, Dictionary<string, CachedMod> newest, bool sameToo)
         {
             foreach (string dir in Subfolders(root))
@@ -42,16 +61,17 @@ namespace ModHibajavito
 
         static string[] Subfolders(string dir) { return Directory.Exists(dir) ? Directory.GetDirectories(dir) : new string[0]; }
 
-        public static Result Delete(IEnumerable<string> dirs)
+        public static Result Delete(IEnumerable<string> paths)
         {
             var r = new Result();
-            foreach (string dir in dirs.Where(Directory.Exists))
+            foreach (string path in paths.Where(p => Directory.Exists(p) || File.Exists(p)))
             {
                 try
                 {
-                    long bytes = FileOps.Measure(dir).Bytes;
-                    FileOps.ClearReadOnly(dir);
-                    Directory.Delete(dir, true);
+                    long bytes = Size(new[] { path });
+                    if (File.Exists(path)) { File.SetAttributes(path, FileAttributes.Normal); File.Delete(path); }
+                    else if (IsLink(path)) Directory.Delete(path, false); // másik mappára mutató hivatkozás: csak a hivatkozás törlődik
+                    else { FileOps.ClearReadOnly(path); Directory.Delete(path, true); }
                     r.Bytes += bytes;
                     r.Deleted++;
                 }
@@ -75,16 +95,6 @@ namespace ModHibajavito
                 if (need > free) return "Meghajtó: " + drive.Key.TrimEnd('\\', '/') + ", kell: " + FileOps.HumanSize(need) + ", szabad: " + FileOps.HumanSize(free);
             }
             return null;
-        }
-
-        /// <summary>Igaz, ha a letöltött modok mentése mellett nem férne el az új letöltés.</summary>
-        public static bool TooTightToKeep(string cache, LogResult log, UserFolders user, GameInstall game)
-        {
-            if (!Directory.Exists(cache)) return false;
-            long needed = FileOps.Measure(cache).Bytes + (1L << 30);
-            List<string> old = Find(log, user, game);
-            return new[] { cache, user.BackupRoot }.Select(Path.GetPathRoot).Any(drive =>
-                new DriveInfo(drive).AvailableFreeSpace + old.Where(o => string.Equals(Path.GetPathRoot(o), drive, StringComparison.OrdinalIgnoreCase)).Sum(o => FileOps.Measure(o).Bytes) < needed);
         }
     }
 }

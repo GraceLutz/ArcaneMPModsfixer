@@ -31,7 +31,7 @@ namespace ModHibajavito
 
         readonly TextBox gameBox, arcaneBox;
         readonly RichTextBox output;
-        readonly Button gameBrowse, arcaneBrowse, readButton, fixButton, fullButton, modsButton, restoreButton, copyButton, backupButton, moreButton;
+        readonly Button gameBrowse, arcaneBrowse, readButton, fixButton, fullButton, modsButton, deleteButton, restoreButton, copyButton, backupButton, moreButton;
         readonly Label[] steps;
         readonly string[] stepNames =
         {
@@ -94,15 +94,16 @@ namespace ModHibajavito
             fixButton = MakeButton(FixText, true);
             fixButton.Font = new Font("Segoe UI Semibold", 11f);
             modsButton = MakeButton(ModsOffText, false);
+            deleteButton = MakeButton("Minden mod törlése", false);
             fullButton = MakeButton("Teljes javítás (5 lépés)", false);
             readButton = MakeButton("Modhiba kiolvasása", false);
             copyButton = MakeButton("Jelentés másolása", false);
             restoreButton = MakeButton("Játékállások visszaállítása", false);
             backupButton = MakeButton("Mentések mappája", false);
             moreButton = MakeButton("További lehetőségek", false);
-            buttons.Controls.AddRange(new Control[] { fixButton, copyButton, moreButton, fullButton, readButton, modsButton, restoreButton, backupButton });
+            buttons.Controls.AddRange(new Control[] { fixButton, copyButton, moreButton, fullButton, readButton, modsButton, deleteButton, restoreButton, backupButton });
             buttons.SetFlowBreak(moreButton, true);
-            Button[] extra = { fullButton, readButton, modsButton, restoreButton, backupButton };
+            Button[] extra = { fullButton, readButton, modsButton, deleteButton, restoreButton, backupButton };
             foreach (Button b in extra) b.Visible = false;
             moreButton.Click += (s, e) =>
             {
@@ -120,6 +121,7 @@ namespace ModHibajavito
             fixButton.Click += async (s, e) => { if (busy) stopWaiting = true; else await Guard(AutoFix); };
             fullButton.Click += async (s, e) => await Guard(() => FullFix(""));
             modsButton.Click += async (s, e) => await Guard(ToggleMods);
+            deleteButton.Click += async (s, e) => await Guard(DeleteMods);
             restoreButton.Click += async (s, e) => await Guard(Restore);
             copyButton.Click += (s, e) => CopyReport();
             backupButton.Click += (s, e) => { Directory.CreateDirectory(user.BackupRoot); Process.Start("explorer.exe", "\"" + user.BackupRoot + "\""); };
@@ -307,6 +309,54 @@ namespace ModHibajavito
             return false;
         }
 
+        async Task DeleteMods()
+        {
+            if (game == null) { Info(NoGameText, MessageBoxIcon.Warning); return; }
+            if (!await CloseRunning()) return;
+            if (!protectionAsked) await AllowInProtection();
+            LogResult log = await Task.Run(() => ModReader.ReadLogs(arcaneDir));
+            List<string> mods = await Task.Run(() => OldMods.All(log, user, game, GameLocator.StrayModsFolders(game)));
+            if (mods.Count == 0) { Info("Nincs törölhető mod.", MessageBoxIcon.Information); return; }
+
+            string size = FileOps.HumanSize(await Task.Run(() => OldMods.Size(mods))), warning = await OfflineWarning();
+            string places = string.Join("\n   ", mods.Select(m => m == ModSwitch.OffDir(game) ? m : Path.GetDirectoryName(m)).Where(m => !m.StartsWith(user.BackupRoot, StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase));
+            if (places == "") places = user.BackupRoot;
+            if (MessageBox.Show(this, "Ez TÖRLI az összes modot (" + size + ") innen:\n   " + places + "\n\nA kézzel bemásolt, a kikapcsolt és a program mentéseiben maradt modok is törlődnek. Ezt nem lehet visszavonni. A játékállásaid megmaradnak.\n\nA szerverre csatlakozáskor az ArcaneMP újra letölti a szükséges modokat.\n\n" + warning + "Törölhetem?", Title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+
+            output.Clear();
+            Say("=== MINDEN MOD TÖRLÉSE ===", Gold);
+            await Task.Run(() => BackupSet.New(user).TakeModState(user));
+            OldMods.Result r = await DeleteAllMods(mods);
+            if (r == null || r.Failed > 0) return;
+            serverFixed = false;
+            StartArcane();
+            Say("Csatlakozz a szerverre. A szükséges modok újra letöltődnek, ez eltarthat egy ideig.", Light);
+        }
+
+        async Task<string> OfflineWarning()
+        {
+            Say("A CurseForge elérésének ellenőrzése...", Dim);
+            return await Task.Run(() => CurseForge.NotAnswering().Count) == 0 ? "" : "FIGYELEM: a CurseForge most nem válaszol ennek a gépnek, ezért lehet, hogy a modokat most nem lehet újra letölteni. Érdemes ezt később megcsinálni.\n\n";
+        }
+
+        async Task<OldMods.Result> DeleteAllMods(List<string> mods)
+        {
+            Say("Minden mod törlése...", Dim);
+            try
+            {
+                OldMods.Result r = await Task.Run(() =>
+                {
+                    try { foreach (string dir in new[] { game.Mods, ModSwitch.OffDir(game) }.Where(Directory.Exists)) FileOps.ProbeWrite(dir); }
+                    catch (UnauthorizedAccessException) { RunElevated(Program.ElevatedModsSwitch); }
+                    return OldMods.Delete(mods);
+                });
+                if (r.Failed == 0) Say("✔ Minden mod törölve (" + FileOps.HumanSize(r.Bytes) + " szabadult fel).", Good);
+                else Say(r.Failed + " elemet nem sikerült törölni, mert egy program használja. Zárj be minden programot, ami használhatja a mappát (OneDrive, vírusirtó), majd nyomd meg újra a „Minden mod törlése” gombot.", Bad);
+                return r;
+            }
+            catch (Exception e) when (GameLocator.IsFileError(e) || e is Win32Exception) { Say("✖ A modokat nem sikerült törölni: " + ModReader.Anonymize(e.Message, user), Bad); return null; }
+        }
+
         async Task DeleteOldMods(LogResult log)
         {
             Say("Régi modpéldányok törlése...", Dim);
@@ -442,17 +492,16 @@ namespace ModHibajavito
             var backup = BackupSet.New(user);
             List<string> strays = await Task.Run(() => GameLocator.StrayModsFolders(game));
             LogResult log = await Task.Run(() => ModReader.ReadLogs(arcaneDir));
-            string cache = Path.Combine(user.DocumentsGame, "Mods", ModStager.CurseForgeGameId);
-            bool tight = await Task.Run(() => OldMods.TooTightToKeep(cache, log, user, game));
+            List<string> mods = await Task.Run(() => OldMods.All(log, user, game, strays));
+            string size = FileOps.HumanSize(await Task.Run(() => OldMods.Size(mods))), warning = await OfflineWarning();
             string question = intro + "A teljes javítás ezeket fogja csinálni:\n\n"
                 + "• Áthelyezi a biztonsági mentésbe:\n   " + user.AppDataGame + "\n   " + user.DocumentsGame + "\n"
                 + "• Létrehozza, ha nincs: " + game.Mods + "\n"
-                + (strays.Count == 0 ? "" : "• A rossz helyen lévő modokat ide teszi át innen:\n   " + string.Join("\n   ", strays) + "\n")
+                + (mods.Count == 0 ? "" : "• TÖRLI az összes modot, a kézzel bemásoltakat is (" + size + "). A szerverhez szükségeseket az ArcaneMP újra letölti.\n")
                 + "• Leveszi az írásvédettséget itt: " + game.Root + "\n"
                 + "• Elindítja az alapjátékot.\n\n"
                 + "A sztori módú játékállásaid és a beállításaid is ezekben a mappákban vannak. Nem törlődnek, ide kerülnek:\n   " + backup.Dir + "\n\n"
-                + (tight ? "Nincs elég szabad hely ahhoz, hogy a letöltött modokból is maradjon mentés, ezért ezek TÖRLŐDNEK, és az ArcaneMP újra letölti őket.\n\n"
-                    : "A letöltött modok is a mentésbe kerülnek, ezért az ArcaneMP újra letölti őket.\n\n")
+                + (mods.Count == 0 ? "" : warning)
                 + "A játékállásaidat a végén a program magától visszateszi.\n\nMehet?";
             if (MessageBox.Show(this, question, Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
@@ -463,22 +512,10 @@ namespace ModHibajavito
             output.Clear(); // a kiolvasott hiba a mentésbe kerül, és a „Jelentés másolása” is tartalmazza
             Say("=== TELJES JAVÍTÁS ===", Gold);
 
-            await DeleteOldMods(log);
+            if (mods.Count > 0 && await DeleteAllMods(mods) == null) return;
             if (!await Step(1, () => MoveAway(user.AppDataGame, backup.AppData))) return;
-            if (!await Step(2, () =>
-            {
-                string prepared = PrepareMods(strays, Path.Combine(backup.Dir, "Mods_utkozes"));
-                List<string> suspects = ModStager.Suspects(log, game);
-                int broken;
-                try { broken = ModSwitch.SetAside(game, suspects); }
-                catch (UnauthorizedAccessException) { RunElevated(Program.ElevatedModsSwitch); broken = ModSwitch.SetAside(game, suspects); }
-                return prepared + (broken > 0 ? ". Félretett hibás modok: " + broken : "");
-            })) return;
-            if (!await Step(3, () =>
-            {
-                if (tight) OldMods.Delete(new[] { cache });
-                return MoveAway(user.DocumentsGame, backup.Documents);
-            })) return;
+            if (!await Step(2, () => PrepareMods(new List<string>(), null))) return;
+            if (!await Step(3, () => MoveAway(user.DocumentsGame, backup.Documents))) return;
             if (!await Step(4, () => ClearAttributes())) return;
             if (Directory.Exists(backup.Dir)) File.WriteAllText(Path.Combine(backup.Dir, "modhiba-jelentes.txt"), report, new System.Text.UTF8Encoding(true));
             await FirstLaunch(backup);
@@ -725,7 +762,7 @@ namespace ModHibajavito
         {
             if (busy) return;
             busy = true;
-            Button[] all = { gameBrowse, arcaneBrowse, readButton, fixButton, fullButton, modsButton, restoreButton };
+            Button[] all = { gameBrowse, arcaneBrowse, readButton, fixButton, fullButton, modsButton, deleteButton, restoreButton };
             foreach (Button b in all) b.Enabled = false;
             try { await action(); }
             catch (Exception e) when (GameLocator.IsFileError(e) || e is Win32Exception) { Say("✖ Hiba: " + ModReader.Anonymize(e.Message, user), Bad); }

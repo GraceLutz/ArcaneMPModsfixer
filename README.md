@@ -60,11 +60,24 @@ A `serverUnreachable` hibánál a CurseForge nem válaszolt letöltés közben. 
 
 ### Teljes javítás (5 lépés)
 
+Az első lépés előtt minden modot töröl, ugyanúgy, mint a **Minden mod törlése** gomb. A szerverhez szükségeseket az ArcaneMP újra letölti.
+
 1. Eltávolítja a `Hogwarts Legacy` mappát az AppData\Local mappából.
-2. Létrehozza a `Phoenix\Mods` mappát, és a hibás modokat félreteszi a `Phoenix\ModFixer-DisabledMods\_old` mappába.
-3. Eltávolítja a `Hogwarts Legacy` mappát a Dokumentumok mappából. Ebben vannak a letöltött modok is, ezért az ArcaneMP újra letölti őket. Ha nincs hely a letöltött modok mentésére, a program előre szól, és törli őket.
+2. Létrehozza a `Phoenix\Mods` mappát.
+3. Eltávolítja a `Hogwarts Legacy` mappát a Dokumentumok mappából.
 4. Leveszi az írásvédettséget a játék mappájáról.
 5. Elindítja az alapjátékot. Várd meg a shaderek betöltését, majd lépj ki belőle. Ezután a program visszateszi a játékállásaidat, és elindítja az ArcaneMP-t.
+
+### Minden mod törlése
+
+Ezt a gombot a **További lehetőségek** alatt találod. Akkor használd, ha a gépen maradtak olyan régi modok, amelyek már nem kellenek a szerverhez: az ArcaneMP ezeket csak kikapcsolja. A program kiírja, mit töröl, és előtte rákérdez. Ezeket a mappákat üríti ki:
+
+```text
+Dokumentumok\Hogwarts Legacy\Mods\87986
+...\Hogwarts Legacy\Phoenix\Mods
+```
+
+A kikapcsolt, a kézzel bemásolt és a program mentéseiben maradt modokat is törli. Ezt nem lehet visszavonni. A játékállások megmaradnak. Az ArcaneMP saját `Phoenix\ArcaneMP-ParkedMods` mappájához nem nyúl.
 
 ### Automatikus javítás: alapjáték
 

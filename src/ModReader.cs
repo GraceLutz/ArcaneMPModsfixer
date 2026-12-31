@@ -5,7 +5,6 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
-using Microsoft.Win32;
 
 namespace ModHibajavito
 {
@@ -20,6 +19,7 @@ namespace ModHibajavito
         public List<string> Blocked = new List<string>();         // modmappák, amelyeket az ArcaneMP nem tudott lecserélni
         public List<string> CacheRoots = new List<string>();      // a gyorsítótár útvonala, ha a napló kiírja
         public bool DiskFull;                                     // igaz, ha a legutóbbi próbálkozásnál elfogyott a hely
+        public string LibraryError;                               // ki van töltve, ha a legutóbbi próbálkozásnál nem töltődött be a modkönyvtár, pl. CF Error 3 (FailedToInitialize)
         public List<SpaceNeed> NoSpace = new List<SpaceNeed>();   // letöltések, amelyek nem fértek el
     }
 
@@ -89,11 +89,11 @@ namespace ModHibajavito
                 }
                 if (missing.Count > 0 && !Code.IsMatch(line)) continue; // ezeket külön, összesítve írjuk ki
                 bool problem = ProblemLine.IsMatch(line) || line.IndexOf("not enough disk space", StringComparison.OrdinalIgnoreCase) >= 0;
-                (problem ? problems : info).Add(Stamp.Replace(line, ""), line);
+                (problem ? problems : info).Add(ModNumbers.Replace(Stamp.Replace(line, ""), "#"), line);
 
                 Match code = Code.Match(line);
                 if (code.Success) r.ErrorCode = code.Groups[1].Success ? code.Groups[1].Value : code.Groups[2].Value;
-                ReadSpace(line, r);
+                ReadAttempt(line, r);
                 foreach (Match id in ModId.Matches(line)) ids.Add(id.Groups[1].Value, id.Groups[1].Value);
             }
             r.Problems = problems.Last(MaxLines);
@@ -103,10 +103,15 @@ namespace ModHibajavito
             return r;
         }
 
-        static void ReadSpace(string line, LogResult r)
+        static void ReadAttempt(string line, LogResult r)
         {
             bool full = Regex.IsMatch(line, @"disk space|not enough space|no space", RegexOptions.IgnoreCase);
-            if (!full && line.IndexOf("ApplyModConfig returned", StringComparison.OrdinalIgnoreCase) >= 0) { r.DiskFull = false; r.NoSpace.Clear(); } // egy későbbi próbálkozás már túljutott a letöltésen
+            if (!full && Regex.IsMatch(line, @"mod-sync begin|ApplyModConfig returned", RegexOptions.IgnoreCase)) { r.DiskFull = false; r.NoSpace.Clear(); r.LibraryError = null; } // új próbálkozás kezdődik, vagy ez már túljutott a letöltésen
+            if (Regex.IsMatch(line, @"FailedToInitialize|mod library|GetInstalledMods", RegexOptions.IgnoreCase))
+            {
+                Match code = Regex.Match(line, @"CF Error \d+ \(\w+\)");
+                r.LibraryError = code.Success ? code.Value : r.LibraryError ?? "GetInstalledMods";
+            }
             if (!full) return;
             r.DiskFull = true;
             foreach (Match m in NoRoom.Matches(line))
@@ -123,6 +128,7 @@ namespace ModHibajavito
             }
         }
 
+        static readonly Regex ModNumbers = new Regex(@"(?:(?:Mod )?#\d+[,\s]*)+"); // a száz modra megismételt sor egynek számít
         static readonly Regex Stamp = new Regex(@"^(\[[\d:., \-T]+\]\s*)+");
 
         /// <summary>Ismétlődő sorból csak a legutolsót tartja meg (az időbélyeg nem számít), az előfordulás sorrendjében.</summary>
@@ -183,6 +189,7 @@ namespace ModHibajavito
             var sb = new StringBuilder();
             sb.AppendLine("=== MODHIBA KIOLVASÁSA (" + DateTime.Now.ToString("yyyy.MM.dd. HH:mm") + ") ===");
 
+            List<string> blocked = FolderProtection.Blocked(game, arcaneDir);
             LogResult log = null;
             string logError = null;
             try { log = ReadLogs(arcaneDir); }
@@ -194,12 +201,12 @@ namespace ModHibajavito
             else
             {
                 sb.AppendLine("Napló: " + log.File);
-                sb.AppendLine("Utolsó hibakód: " + (log.DiskFull ? "nincs elég szabad hely" : log.ErrorCode ?? "nincs a naplóban"));
-                string hint = Explain(log);
+                sb.AppendLine("Utolsó hibakód: " + (log.DiskFull ? "nincs elég szabad hely" : log.LibraryError ?? log.ErrorCode ?? "nincs a naplóban"));
+                string hint = Explain(log, blocked.Count > 0);
                 if (hint != null) sb.AppendLine("Jelentése: " + hint);
                 sb.AppendLine();
                 if (log.Missing.Count > 0) AppendMissing(sb, log, user, game);
-                else sb.AppendLine("Modazonosítók a naplóban (CurseForge): " + (log.ModIds.Count == 0 ? "nem található" : string.Join(", ", log.ModIds)));
+                else sb.AppendLine("Modazonosítók a naplóban (CurseForge): " + (log.ModIds.Count == 0 ? "nem található" : string.Join(", ", log.ModIds.Take(MaxLines)) + (log.ModIds.Count > MaxLines ? " és még " + (log.ModIds.Count - MaxLines) + " db" : "")));
                 Section(sb, "Hibás modsorok a naplóból", log.Problems, "nincs modhiba a naplóban");
                 if (log.Info.Count > 0) Section(sb, "További modsorok", log.Info, "");
             }
@@ -222,13 +229,15 @@ namespace ModHibajavito
             if (Directory.Exists(docMods)) Section(sb, "Modok itt: " + docMods, ListMods(docMods), "a mappa üres");
             AppendSpace(sb, "Dokumentumok", user.Documents);
 
-            if (ControlledFolderAccessOn())
+            if (FolderProtection.OnOneDrive(user)) sb.AppendLine("A Dokumentumok mappa a OneDrive-ban van. Fut a OneDrive: " + (FolderProtection.OneDriveRunning() ? "igen" : "NEM"));
+
+            if (blocked.Count > 0)
             {
                 sb.AppendLine();
                 sb.AppendLine("FIGYELEM: a Windows „Mappákhoz való hozzáférés szabályozása” (zsarolóprogram-védelem) BE van kapcsolva.");
-                sb.AppendLine("Ez megakadályozhatja a modok telepítését. Engedélyezd benne az ArcaneMPLauncher.exe és a HogwartsLegacy.exe programot:");
-                sb.AppendLine("Windows biztonság > Vírus- és veszélyforrások elleni védelem > Zsarolóprogramok elleni védelem.");
+                sb.AppendLine("Az automatikus javítás felveheti ezeket az engedélyezett programok közé: " + string.Join(", ", blocked.Select(Path.GetFileName).Distinct()));
             }
+            else if (FolderProtection.On()) sb.AppendLine("A Windows zsarolóprogram-védelme be van kapcsolva, az ArcaneMP engedélyezve van benne.");
             return Anonymize(sb.ToString(), user);
         }
 
@@ -245,11 +254,12 @@ namespace ModHibajavito
             sb.AppendLine("Már a helyén van: " + plan.AlreadyInPlace + ", nincs letöltve: " + plan.NotDownloaded.Count);
         }
 
-        public static string Explain(LogResult log)
+        public static string Explain(LogResult log, bool blocked)
         {
             string all = string.Join("\n", log.Problems);
             Func<string, bool> has = p => Regex.IsMatch(all, p, RegexOptions.IgnoreCase);
             if (log.DiskFull) return "betelt a meghajtó, ezért egy modot nem lehetett letölteni. Az automatikus javítás törli a modok régi példányait, hogy legyen hely.";
+            if (log.LibraryError != null) return blocked ? "nem töltődött be a modkönyvtár, valószínűleg azért, mert a Windows zsarolóprogram-védelme nem engedi, hogy az ArcaneMP a Dokumentumok mappába írjon. Az automatikus javítás felveszi az ArcaneMP-t az engedélyezett programok közé." : "nem töltődött be a modkönyvtár, ezért az ArcaneMP egyetlen modot sem tudott ellenőrizni. Az automatikus javítás újraindítja az ArcaneMP-t. Ha a hiba visszajön, a teljes javítás alaphelyzetbe állítja a modkezelőt.";
             if (has(@"unstage queue|mods to remove on the next start")) return "az ArcaneMP nem tudta kiírni az eltávolítandó modok listáját.";
             if (log.Blocked.Count > 0 && has(@"is open in")) return "az ArcaneMP még nyitva tartotta a modok fájljait, ezért félbemaradt a cseréjük. Az automatikus javítás bezárja az ArcaneMP-t, és pótolja ezeket a modokat.";
             if (log.ErrorCode != null && log.ErrorCode.StartsWith("Error_ModStageFailed")) return "a letöltött modok nem kerültek be a játék Phoenix\\Mods mappájába. Az automatikus javítás ezt pótolja.";
@@ -272,16 +282,6 @@ namespace ModHibajavito
         {
             try { sb.AppendLine("Szabad hely (" + what + "): " + FileOps.HumanSize(new DriveInfo(Path.GetPathRoot(path)).AvailableFreeSpace)); }
             catch (Exception e) when (GameLocator.IsFileError(e)) { }
-        }
-
-        static bool ControlledFolderAccessOn()
-        {
-            try
-            {
-                using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows Defender\Windows Defender Exploit Guard\Controlled Folder Access"))
-                    return k != null && Convert.ToInt32(k.GetValue("EnableControlledFolderAccess", 0)) == 1;
-            }
-            catch (Exception e) when (GameLocator.IsFileError(e) || e is InvalidCastException || e is FormatException) { return false; }
         }
 
         public static string Anonymize(string text, UserFolders user)

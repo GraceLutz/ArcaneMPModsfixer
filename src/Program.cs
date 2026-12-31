@@ -7,12 +7,13 @@ namespace ModHibajavito
 {
     static class Program
     {
-        public const string ElevatedSwitch = "--rendszergazda-javitas", ElevatedModsSwitch = "--rendszergazda-modok";
+        public const string ElevatedSwitch = "--rendszergazda-javitas", ElevatedModsSwitch = "--rendszergazda-modok", ElevatedAllowSwitch = "--rendszergazda-engedely";
 
         [STAThread]
         static int Main(string[] args)
         {
             if (args.Length == 3 && (args[0] == ElevatedSwitch || args[0] == ElevatedModsSwitch)) return RunElevated(args[0], args[1], args[2]);
+            if (args.Length == 3 && args[0] == ElevatedAllowSwitch) return AllowPrograms(args[1], args[2]);
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -43,6 +44,14 @@ namespace ModHibajavito
                 MessageBox.Show(e.Message, "Hogwarts Legacy mod hibajavító", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return 1;
             }
+        }
+
+        /// <summary>Engedélyezi az ArcaneMP-t, a játékot és ezt a programot a zsarolóprogram-védelemben. Mást nem módosít.</summary>
+        static int AllowPrograms(string root, string arcaneDir)
+        {
+            if (!GameLocator.IsGameRoot(root)) return 2;
+            try { return FolderProtection.Allow(FolderProtection.Programs(new GameInstall { Root = root }, ArcaneLocator.IsClientDir(arcaneDir) ? arcaneDir : null)) ? 0 : 3; }
+            catch (Exception e) when (GameLocator.IsFileError(e) || e is System.ComponentModel.Win32Exception) { return 1; }
         }
     }
 }

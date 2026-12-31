@@ -199,13 +199,15 @@ namespace ModHibajavito
         async Task FixForServer()
         {
             LogResult log = await Task.Run(() => ModReader.ReadLogs(arcaneDir));
-            if (serverFixed && OldMods.Shortage(log, user, game) == null) { serverFixed = false; await FullFix("Az automatikus javítás már lefutott. Ha azóta is hibát kapsz, a teljes javítás következik.\n\n"); return; }
+            if (serverFixed && OldMods.Shortage(log, user, game) == null && (protectionAsked || FolderProtection.Blocked(game, arcaneDir).Count == 0)) { serverFixed = false; await FullFix("Az automatikus javítás már lefutott. Ha azóta is hibát kapsz, a teljes javítás következik.\n\n"); return; }
 
             for (int i = 1; i < steps.Length; i++) SetStep(i, State.Waiting);
             output.Clear();
             Say("=== AUTOMATIKUS JAVÍTÁS: SZERVER ===", Gold);
             if (ModSwitch.Off(game).Count > 0 && !await SwitchMods(true)) return;
 
+            await AllowInProtection();
+            StartOneDrive();
             await DeleteOldMods(log);
             StagePlan plan = await Task.Run(() => ModStager.Plan(log, user, game));
             List<string> strays = await Task.Run(() => GameLocator.StrayModsFolders(game));
@@ -227,6 +229,35 @@ namespace ModHibajavito
             serverFixed = true;
             StartArcane();
             Say("Ha újra hibát kapsz, nyomd meg még egyszer az „Automatikus javítás” gombot.", Light);
+        }
+
+        bool protectionAsked;
+
+        /// <summary>Ha be van kapcsolva a zsarolóprogram-védelem, engedélyezteti, hogy az ArcaneMP a Dokumentumok mappába írjon. Előbb rákérdez.</summary>
+        async Task AllowInProtection()
+        {
+            List<string> blocked = FolderProtection.Blocked(game, arcaneDir);
+            if (blocked.Count == 0) return;
+            protectionAsked = true;
+            bool done = false;
+            if (MessageBox.Show(this, "Be van kapcsolva a Windows zsarolóprogram-védelme. Emiatt az ArcaneMP lehet, hogy nem tud írni a Dokumentumok mappába, ahová a modokat letölti.\n\nFelvegyem ezeket az engedélyezett programok közé?\n   " + string.Join("\n   ", blocked.Select(Path.GetFileName).Distinct()) + "\n\nA védelem bekapcsolva marad. A Windows rendszergazdai engedélyt fog kérni.", Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+            {
+                try { await Task.Run(() => RunElevated(Program.ElevatedAllowSwitch, (arcaneDir ?? "").TrimEnd('\\'))); done = true; }
+                catch (Exception e) when (GameLocator.IsFileError(e) || e is Win32Exception) { }
+            }
+            if (done) { FolderProtection.Remember(blocked); Say("✔ Az ArcaneMP engedélyezve van a Windows zsarolóprogram-védelmében.", Good); return; }
+            Say("Az ArcaneMP nem lett engedélyezve a zsarolóprogram-védelemben. Ha továbbra is hibát kapsz, engedélyezd kézzel: Windows biztonság > Vírus- és veszélyforrások elleni védelem > Zsarolóprogramok elleni védelem kezelése > Alkalmazás átengedése a mappákhoz való hozzáférés szabályozásán. Ezeket add hozzá:", Gold);
+            foreach (string exe in blocked) Say("   " + ModReader.Anonymize(exe, user), Gold);
+        }
+
+        /// <summary>Ha a Dokumentumok a OneDrive-ban van, a modok mappája csak futó OneDrive mellett működik.</summary>
+        void StartOneDrive()
+        {
+            if (!FolderProtection.OnOneDrive(user) || FolderProtection.OneDriveRunning()) return;
+            string exe = FolderProtection.OneDriveExe(user);
+            if (exe == null) return;
+            try { Process.Start(new ProcessStartInfo(exe, "/background") { UseShellExecute = true }); Say("✔ Elindítottam a OneDrive-ot, mert a Dokumentumok mappához kell.", Good); }
+            catch (Exception e) when (GameLocator.IsFileError(e) || e is Win32Exception) { }
         }
 
         async Task DeleteOldMods(LogResult log)
@@ -357,6 +388,9 @@ namespace ModHibajavito
         {
             if (game == null) { Info(NoGameText, MessageBoxIcon.Warning); return; }
             if (!await CloseRunning()) return;
+            if (!protectionAsked) await AllowInProtection();
+            try { if (Directory.Exists(user.DocumentsGame)) FileOps.ProbeWrite(user.DocumentsGame); } // a javítás nem állhat meg úgy, hogy a mappáknak csak a fele van áthelyezve
+            catch (Exception e) when (GameLocator.IsFileError(e)) { Info("Ez a program nem tud írni ebbe a mappába, ezért a teljes javítás félúton megállna:\n" + user.DocumentsGame + "\n\nSemmit nem módosítottam. Zárd be ezt a programot, indítsd el újra, és ismételd meg a javítást. Ha megint ezt az üzenetet kapod, a zsarolóprogram-védelem vagy a vírusirtó tiltja le.", MessageBoxIcon.Warning); return; }
 
             var backup = BackupSet.New(user);
             List<string> strays = await Task.Run(() => GameLocator.StrayModsFolders(game));
@@ -470,16 +504,17 @@ namespace ModHibajavito
             return r.Changed == 0 && !elevatedDone ? "egyetlen fájl vagy mappa sem volt írásvédett" : "írásvédettség levéve (" + r.Changed + " elem)";
         }
 
-        void RunElevated(string action)
+        void RunElevated(string action) { RunElevated(action, WindowsIdentity.GetCurrent().User.Value); elevatedDone = true; }
+
+        void RunElevated(string action, string last)
         {
             BeginInvoke((Action)(() => Say("Ehhez rendszergazdai jog kell, a Windows most rákérdez.", Gold)));
-            var info = new ProcessStartInfo(Application.ExecutablePath, action + " \"" + game.Root.TrimEnd('\\') + "\" " + WindowsIdentity.GetCurrent().User.Value) { Verb = "runas", UseShellExecute = true };
+            var info = new ProcessStartInfo(Application.ExecutablePath, action + " \"" + game.Root.TrimEnd('\\') + "\" \"" + last + "\"") { Verb = "runas", UseShellExecute = true };
             using (Process p = Process.Start(info))
             {
                 p.WaitForExit();
                 if (p.ExitCode != 0) throw new UnauthorizedAccessException("A rendszergazdai lépés nem sikerült (kód: " + p.ExitCode + ").");
             }
-            elevatedDone = true;
         }
 
         async Task FirstLaunch(BackupSet backup)

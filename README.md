@@ -9,6 +9,7 @@ Couldn't copy ... into ...\Phoenix\Mods\...: ... is open in ArcaneMP Launcher.
 Not enough disk space for ...: needs 305 MB, 237 MB free in ...
 CF Error 3 (FailedToInitialize): Not initialized
 The local mod library (GetInstalledMods) didn't load in 60 s
+CF Error 1 (ApiError) [server unreachable]: Failed (serverUnreachable)
 ```
 
 **Letöltés:** [HogwartsLegacy-ModHibajavito.exe](https://github.com/GraceLutz/ArcaneMPModsfixer/raw/main/HogwartsLegacy-ModHibajavito.exe). Telepíteni nem kell. Windows 10 vagy 11 szükséges hozzá.
@@ -54,6 +55,8 @@ Hogy legyen hely, törli a modok régi, fölösleges példányait: a régebbi le
 A `FailedToInitialize` hibát többnyire a Windows zsarolóprogram-védelme okozza, mert nem engedi, hogy az ArcaneMP a Dokumentumok mappába írjon. Ha be van kapcsolva, a program rákérdez, és rendszergazdai engedéllyel felveszi az engedélyezettek közé az ArcaneMP-t, a játékot és saját magát. A védelem bekapcsolva marad. Ha a Dokumentumok a OneDrive-ban van, és a OneDrive nem fut, elindítja.
 
 Az engedélyt itt vonhatod vissza: Windows biztonság > Vírus- és veszélyforrások elleni védelem > Zsarolóprogramok elleni védelem kezelése.
+
+A `serverUnreachable` hibánál a CurseForge nem válaszolt letöltés közben. A program megnézi, eléri-e a gép a CurseForge-ot. Ha igen, újraindítja az ArcaneMP-t, ha nem, kiírja, mit érdemes ellenőrizni. Az eddig letöltött modok megmaradnak, ezért ilyenkor teljes javítást sem ajánl.
 
 ### Teljes javítás (5 lépés)
 

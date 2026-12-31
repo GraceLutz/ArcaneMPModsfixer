@@ -233,7 +233,8 @@ namespace ModHibajavito
         async Task FixForServer()
         {
             LogResult log = await Task.Run(() => ModReader.ReadLogs(arcaneDir));
-            if (serverFixed && OldMods.Shortage(log, user, game) == null && (protectionAsked || FolderProtection.Blocked(game, arcaneDir).Count == 0)) { serverFixed = false; await FullFix("Az automatikus javítás már lefutott. Ha azóta is hibát kapsz, a teljes javítás következik.\n\n"); return; }
+            bool network = log != null && log.NetworkError != null; // a teljes javítás csak újra letöltetné az összes modot
+            if (serverFixed && !network && OldMods.Shortage(log, user, game) == null && (protectionAsked || FolderProtection.Blocked(game, arcaneDir).Count == 0)) { serverFixed = false; await FullFix("Az automatikus javítás már lefutott. Ha azóta is hibát kapsz, a teljes javítás következik.\n\n"); return; }
 
             for (int i = 1; i < steps.Length; i++) SetStep(i, State.Waiting);
             output.Clear();
@@ -260,9 +261,11 @@ namespace ModHibajavito
                 Info("Még mindig nincs elég szabad hely a modoknak.\n\n" + shortage + "\n\nTörölj vagy helyezz át valamit erről a meghajtóról (a Windows Gépház > Rendszer > Tárhely megmutatja, mi foglalja a helyet), majd nyomd meg újra az „Automatikus javítás” gombot.", MessageBoxIcon.Warning);
                 return;
             }
+            if (network && !await CurseForgeAnswers()) return;
             serverFixed = true;
             StartArcane();
-            Say("Ha újra hibát kapsz, nyomd meg még egyszer az „Automatikus javítás” gombot.", Light);
+            if (network) Say("Az eddig letöltött modok megmaradnak, csak a hiányzók töltődnek le. Ha a CurseForge megint nem válaszol, nyomd meg az ArcaneMP-ben a „Try again” gombot.", Light);
+            else Say("Ha újra hibát kapsz, nyomd meg még egyszer az „Automatikus javítás” gombot.", Light);
         }
 
         bool protectionAsked;
@@ -292,6 +295,16 @@ namespace ModHibajavito
             if (exe == null) return;
             try { Process.Start(new ProcessStartInfo(exe, "/background") { UseShellExecute = true }); Say("✔ Elindítottam a OneDrive-ot, mert a Dokumentumok mappához kell.", Good); }
             catch (Exception e) when (GameLocator.IsFileError(e) || e is Win32Exception) { }
+        }
+
+        async Task<bool> CurseForgeAnswers()
+        {
+            Say("A CurseForge elérésének ellenőrzése...", Dim);
+            List<string> silent = await Task.Run(() => CurseForge.NotAnswering());
+            if (silent.Count == 0) { Say("✔ A CurseForge válaszol ennek a gépnek.", Good); return true; }
+            Say("A CurseForge nem válaszol ennek a gépnek: " + string.Join(", ", silent), Bad);
+            Info("A modok a CurseForge-ról töltődnek le, és az most nem válaszol ennek a gépnek:\n   " + string.Join("\n   ", silent) + "\n\nNézd meg az internetkapcsolatot, kapcsold ki a VPN-t, ha használsz, és indítsd újra a routert. A vírusirtó vagy a tűzfal is letilthatja. Ha minden más működik, lehet, hogy a CurseForge áll: várj pár percet.\n\nUtána nyomd meg újra az „Automatikus javítás” gombot. Az eddig letöltött modok megmaradnak.", MessageBoxIcon.Warning);
+            return false;
         }
 
         async Task DeleteOldMods(LogResult log)

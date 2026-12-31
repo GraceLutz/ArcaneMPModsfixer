@@ -20,6 +20,7 @@ namespace ModHibajavito
         public List<string> CacheRoots = new List<string>();      // a gyorsítótár útvonala, ha a napló kiírja
         public bool DiskFull;                                     // igaz, ha a legutóbbi próbálkozásnál elfogyott a hely
         public string LibraryError;                               // ki van töltve, ha a legutóbbi próbálkozásnál nem töltődött be a modkönyvtár, pl. CF Error 3 (FailedToInitialize)
+        public string NetworkError;                               // ki van töltve, ha a legutóbbi próbálkozásnál nem volt elérhető a CurseForge
         public List<SpaceNeed> NoSpace = new List<SpaceNeed>();   // letöltések, amelyek nem fértek el
     }
 
@@ -106,11 +107,16 @@ namespace ModHibajavito
         static void ReadAttempt(string line, LogResult r)
         {
             bool full = Regex.IsMatch(line, @"disk space|not enough space|no space", RegexOptions.IgnoreCase);
-            if (!full && Regex.IsMatch(line, @"mod-sync begin|ApplyModConfig returned", RegexOptions.IgnoreCase)) { r.DiskFull = false; r.NoSpace.Clear(); r.LibraryError = null; } // új próbálkozás kezdődik, vagy ez már túljutott a letöltésen
+            if (!full && Regex.IsMatch(line, @"mod-sync begin|ApplyModConfig returned", RegexOptions.IgnoreCase)) { r.DiskFull = false; r.NoSpace.Clear(); r.LibraryError = null; r.NetworkError = null; } // új próbálkozás kezdődik, vagy ez már túljutott a letöltésen
             if (Regex.IsMatch(line, @"FailedToInitialize|mod library|GetInstalledMods", RegexOptions.IgnoreCase))
             {
                 Match code = Regex.Match(line, @"CF Error \d+ \(\w+\)");
                 r.LibraryError = code.Success ? code.Value : r.LibraryError ?? "GetInstalledMods";
+            }
+            if (Regex.IsMatch(line, @"server ?unreachable|did not answer|no download progress", RegexOptions.IgnoreCase))
+            {
+                Match code = Regex.Match(line, @"CF Error \d+ \(\w+\)");
+                r.NetworkError = code.Success ? code.Value + ", serverUnreachable" : r.NetworkError ?? "serverUnreachable";
             }
             if (!full) return;
             r.DiskFull = true;
@@ -202,7 +208,7 @@ namespace ModHibajavito
             else
             {
                 sb.AppendLine("Napló: " + log.File);
-                sb.AppendLine("Utolsó hibakód: " + (log.DiskFull ? "nincs elég szabad hely" : log.LibraryError ?? log.ErrorCode ?? "nincs a naplóban"));
+                sb.AppendLine("Utolsó hibakód: " + (log.DiskFull ? "nincs elég szabad hely" : log.LibraryError ?? log.NetworkError ?? log.ErrorCode ?? "nincs a naplóban"));
                 string hint = Explain(log, blocked.Count > 0);
                 if (hint != null) sb.AppendLine("Jelentése: " + hint);
                 sb.AppendLine();
@@ -261,10 +267,11 @@ namespace ModHibajavito
             Func<string, bool> has = p => Regex.IsMatch(all, p, RegexOptions.IgnoreCase);
             if (log.DiskFull) return "betelt a meghajtó, ezért egy modot nem lehetett letölteni. Az automatikus javítás törli a modok régi példányait, hogy legyen hely.";
             if (log.LibraryError != null) return blocked ? "nem töltődött be a modkönyvtár, valószínűleg azért, mert a Windows zsarolóprogram-védelme nem engedi, hogy az ArcaneMP a Dokumentumok mappába írjon. Az automatikus javítás felveszi az ArcaneMP-t az engedélyezett programok közé." : "nem töltődött be a modkönyvtár, ezért az ArcaneMP egyetlen modot sem tudott ellenőrizni. Az automatikus javítás újraindítja az ArcaneMP-t. Ha a hiba visszajön, a teljes javítás alaphelyzetbe állítja a modkezelőt.";
+            if (log.NetworkError != null) return "nem válaszolt a CurseForge, ezért megszakadt a letöltés. Az eddig letöltött modok megmaradnak: csatlakozz újra, és csak a hiányzók töltődnek le.";
             if (has(@"unstage queue|mods to remove on the next start")) return "az ArcaneMP nem tudta kiírni az eltávolítandó modok listáját.";
             if (log.Blocked.Count > 0 && has(@"is open in")) return "az ArcaneMP még nyitva tartotta a modok fájljait, ezért félbemaradt a cseréjük. Az automatikus javítás bezárja az ArcaneMP-t, és pótolja ezeket a modokat.";
             if (log.ErrorCode != null && log.ErrorCode.StartsWith("Error_ModStageFailed")) return "a letöltött modok nem kerültek be a játék Phoenix\\Mods mappájába. Az automatikus javítás ezt pótolja.";
-            if (has(@"timed out|did not answer|no download progress")) return "a CurseForge nem válaszolt, vagy megállt a letöltés. Próbáld meg később is.";
+            if (has(@"timed out")) return "nem válaszolt a CurseForge, ezért megszakadt a letöltés. Az eddig letöltött modok megmaradnak: csatlakozz újra, és csak a hiányzók töltődnek le.";
             return null;
         }
 

@@ -202,6 +202,11 @@ namespace ModHibajavito
             try { log = ReadLogs(arcaneDir); }
             catch (Exception e) when (GameLocator.IsFileError(e)) { logError = e.Message; }
 
+            List<string> broken = new List<string>();
+            try { broken = ArcaneLocator.BrokenConfigs(arcaneDir); }
+            catch (Exception e) when (GameLocator.IsFileError(e)) { }
+            if (broken.Count > 0) sb.AppendLine("FIGYELEM: megsérült az ArcaneMP beállításfájlja, ezért nem indul el: " + string.Join(", ", broken.Select(Path.GetFileName)) + ". Az automatikus javítás rendbe teszi.");
+
             if (logError != null) sb.AppendLine("A napló nem olvasható: " + logError);
             else if (arcaneDir == null) sb.AppendLine("Az ArcaneMP mappája nincs meg, ezért a napló nem olvasható. Add meg fent a Tallózás gombbal azt a mappát, ahol az ArcaneMPLauncher.exe van.");
             else if (log == null) sb.AppendLine("Nincs naplófájl itt: " + ArcaneLocator.LogPath(arcaneDir));

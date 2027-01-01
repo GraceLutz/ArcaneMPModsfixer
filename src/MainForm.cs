@@ -313,6 +313,7 @@ namespace ModHibajavito
         {
             output.Clear();
             for (int i = 1; i < steps.Length; i++) SetStep(i, State.Waiting);
+            if (await Task.Run(() => ArcaneLocator.BrokenConfigs(arcaneDir).Count) > 0) { StartArcane(); return; } // a hibát a beállításfájl okozza, a játékot nem kell ellenőrizni
             Say("=== A JÁTÉK FÁJLJAINAK ELLENŐRZÉSE ===", Gold);
             Say("Az ArcaneMP nem ismerte fel a játék HogwartsLegacy.exe fájlját. Ez nem modhiba.", Light);
             List<string> foreign = await Task.Run(() => GameLocator.ForeignFiles(game));
@@ -422,7 +423,7 @@ namespace ModHibajavito
         {
             using (var f = new Form { Text = Title, Font = Font, BackColor = Bg, ForeColor = Light, AutoScaleMode = AutoScaleMode.Dpi, AutoScaleDimensions = new SizeF(96, 96), ClientSize = new Size(520, 312), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false, ShowIcon = false })
             {
-                Button server = BigChoice("Az ArcaneMP szerveren\nKijavítja a modokat, és elindítja az ArcaneMP-t.", DialogResult.Yes, 62), story = BigChoice("Az alapjátékban (sztori)\nFélreteszi a modokat, elindítja a játékot, és kilépés után visszateszi őket.", DialogResult.No, 142), noStart = BigChoice("El sem indul az ArcaneMP\n„can't run on this copy of Hogwarts Legacy”: ellenőrizteti a játék fájljait.", DialogResult.Retry, 222);
+                Button server = BigChoice("Az ArcaneMP szerveren\nKijavítja a modokat, és elindítja az ArcaneMP-t.", DialogResult.Yes, 62), story = BigChoice("Az alapjátékban (sztori)\nFélreteszi a modokat, elindítja a játékot, és kilépés után visszateszi őket.", DialogResult.No, 142), noStart = BigChoice("El sem indul az ArcaneMP\n„can't run on this copy” vagy „Failed to load JSON launcher config” hiba.", DialogResult.Retry, 222);
                 f.Controls.Add(new Label { Text = "Hol jött a hiba?", AutoSize = true, Font = new Font("Segoe UI Semibold", 14f), ForeColor = Gold, Location = new Point(18, 16) });
                 f.Controls.Add(server); f.Controls.Add(story); f.Controls.Add(noStart);
                 f.AcceptButton = server;
@@ -440,8 +441,19 @@ namespace ModHibajavito
             return b;
         }
 
+        void RepairConfig()
+        {
+            try
+            {
+                List<string> broken = ArcaneLocator.SetAsideBrokenConfigs(arcaneDir);
+                if (broken.Count > 0) Say("✔ Megsérült az ArcaneMP beállításfájlja, ezért félretettem: " + string.Join(", ", broken) + ". Az ArcaneMP újat készít. Ha a játék mappáját kéri, ezt add meg: " + game.Root, Good);
+            }
+            catch (Exception e) when (GameLocator.IsFileError(e)) { Say("✖ Az ArcaneMP sérült beállításfájlját nem sikerült félretenni, töröld kézzel: " + Path.Combine(arcaneDir, "ArcaneMP_launcher.json"), Bad); }
+        }
+
         void StartArcane()
         {
+            RepairConfig();
             try
             {
                 if (arcaneDir == null) { Say("Most indítsd el az ArcaneMP-t, és csatlakozz a szerverre.", Good); return; }

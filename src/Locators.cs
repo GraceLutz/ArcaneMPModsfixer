@@ -349,6 +349,40 @@ namespace ModHibajavito
 
         public static string LogPath(string dir) { return Path.Combine(dir, "logs", "ArcaneMP.log"); }
 
+        /// <summary>Az indító azon beállításfájljai, amelyek nem érvényes JSON-ok. Ilyenkor az ArcaneMP nem indul el, de ha nincs ilyen fájl, újat készít.</summary>
+        public static List<string> BrokenConfigs(string dir)
+        {
+            if (dir == null || !Directory.Exists(dir)) return new List<string>();
+            return Directory.GetFiles(dir, "*launcher.json").Where(f => f.EndsWith("launcher.json", StringComparison.OrdinalIgnoreCase) && !IsJsonObject(f)).ToList();
+        }
+
+        /// <summary>Átnevezi a sérült beállításfájlokat. A nevüket adja vissza.</summary>
+        public static List<string> SetAsideBrokenConfigs(string dir)
+        {
+            List<string> broken = BrokenConfigs(dir);
+            foreach (string file in broken) File.Move(file, file + ".hibas-" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss"));
+            return broken.Select(Path.GetFileName).ToList();
+        }
+
+        static bool IsJsonObject(string file)
+        {
+            string text;
+            try { text = new System.Text.UTF8Encoding(false, true).GetString(File.ReadAllBytes(file)).TrimStart('\uFEFF'); }
+            catch (ArgumentException) { return false; }
+            if (Regex.IsMatch(text, @"[\x00-\x08\x0B\x0C\x0E-\x1F]")) return false;
+
+            // A szövegekből 1, a többi értékből 2, az objektumokból 3 lesz; a tömbök és objektumok belülről kifelé olvadnak össze.
+            text = Regex.Replace(text, @"""(?:[^""\\\x00-\x1F]|\\(?:[""\\/bfnrt]|u[0-9a-fA-F]{4}))*""", "\u0001");
+            text = Regex.Replace(text, @"(?<![\w.+-])(?:-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null)(?![\w.+-])", "\u0002");
+            text = Regex.Replace(text, @"\s+", "");
+            for (string before = null; before != text;)
+            {
+                before = text;
+                text = Regex.Replace(text, "\\{(?:\u0001:[\u0001-\u0003](?:,\u0001:[\u0001-\u0003])*)?\\}|\\[(?:[\u0001-\u0003](?:,[\u0001-\u0003])*)?\\]", m => m.Value[0] == '{' ? "\u0003" : "\u0002");
+            }
+            return text == "\u0003";
+        }
+
         /// <summary>Ha több példány van, a legfrissebb naplójút adja vissza.</summary>
         public static string Find(UserFolders user, TimeSpan limit)
         {

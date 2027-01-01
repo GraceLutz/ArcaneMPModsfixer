@@ -11,6 +11,7 @@ CF Error 3 (FailedToInitialize): Not initialized
 The local mod library (GetInstalledMods) didn't load in 60 s
 CF Error 1 (ApiError) [server unreachable]: Failed (serverUnreachable)
 ArcaneMP can't run on this copy of Hogwarts Legacy: 1 game function it needs wasn't found in it.
+Failed to load JSON launcher config
 ```
 
 **Letöltés:** [HogwartsLegacy-ModHibajavito.exe](https://github.com/GraceLutz/ArcaneMPModsfixer/raw/main/HogwartsLegacy-ModHibajavito.exe). Telepíteni nem kell. Windows 10 vagy 11 szükséges hozzá.
@@ -72,7 +73,9 @@ Az első lépés előtt minden modot töröl, ugyanúgy, mint a **Minden mod tö
 
 ### Automatikus javítás: el sem indul az ArcaneMP
 
-Erre az üzenetre való: „ArcaneMP can't run on this copy of Hogwarts Legacy”. Ez nem modhiba: az ArcaneMP nem ismerte fel a játék `HogwartsLegacy.exe` fájlját, mert egy másik program belenyúl a futó játékba, mert az ArcaneMP vagy a játék elavult, vagy mert valami kicserélte a fájlt.
+**„Failed to load JSON launcher config”:** üres vagy sérült az ArcaneMP saját beállításfájlja, az `ArcaneMPLauncher.exe` melletti `ArcaneMP_launcher.json`. Ezt minden automatikus javítás megnézi, mielőtt elindítja az ArcaneMP-t: a sérült fájlt átnevezi (`.hibas-…`), az ArcaneMP pedig újat készít. Kézzel: töröld ezt a fájlt, és indítsd el az ArcaneMP-t.
+
+**„ArcaneMP can't run on this copy of Hogwarts Legacy”:** ez nem modhiba: az ArcaneMP nem ismerte fel a játék `HogwartsLegacy.exe` fájlját, mert egy másik program belenyúl a futó játékba, mert az ArcaneMP vagy a játék elavult, vagy mert valami kicserélte a fájlt.
 
 A program először megnézi, vannak-e más programok fájljai a játék exe-je mellett, például `version.dll` (akadásjavító), `dwmapi.dll` (UE4SS) vagy `dxgi.dll` (ReShade). Ha igen, rákérdez, átteszi őket a `Phoenix\ModFixer-SetAside` mappába, és elindítja az ArcaneMP-t. Semmit nem töröl; visszatenni a `Phoenix\Binaries\Win64` mappába kell őket.
 

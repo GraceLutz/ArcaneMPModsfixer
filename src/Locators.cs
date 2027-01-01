@@ -96,6 +96,24 @@ namespace ModHibajavito
             return found;
         }
 
+        /// <summary>Melyik áruházból való a játék, vagy null, ha a mappából nem derül ki.</summary>
+        public static string Store(GameInstall game)
+        {
+            string root = game.Root + "\\";
+            if (root.IndexOf(@"\steamapps\", StringComparison.OrdinalIgnoreCase) >= 0) return "Steam";
+            if (root.IndexOf(@"\XboxGames\", StringComparison.OrdinalIgnoreCase) >= 0) return "Xbox";
+            return game.Source == "Epic" || root.IndexOf(@"\Epic Games\", StringComparison.OrdinalIgnoreCase) >= 0 || Directory.Exists(Path.Combine(game.Root, ".egstore")) ? "Epic" : null;
+        }
+
+        static readonly string[] Injectors = { "dxgi.dll", "d3d11.dll", "d3d12.dll", "dinput8.dll", "dsound.dll", "dwmapi.dll", "version.dll", "winhttp.dll", "winmm.dll", "xinput1_3.dll", "UE4SS.dll", @"ue4ss\UE4SS.dll" };
+
+        /// <summary>Más programok fájljai a játék exe-je mellett. Az áruház fájlellenőrzése ezeket nem távolítja el.</summary>
+        public static List<string> ForeignFiles(GameInstall game)
+        {
+            string dir = Path.Combine(game.Phoenix, "Binaries", "Win64");
+            return Injectors.Select(f => Path.Combine(dir, f.Replace('\\', Path.DirectorySeparatorChar))).Where(File.Exists).ToList();
+        }
+
         static string GuessSource(string root)
         {
             if (root.IndexOf(@"\steamapps\", StringComparison.OrdinalIgnoreCase) >= 0) return "Steam";
@@ -133,6 +151,7 @@ namespace ModHibajavito
         static readonly string[] SkipNames = { "Windows", "$Recycle.Bin", "System Volume Information", "WindowsApps", "node_modules", ".git", "ProgramData", "AppData", "Recovery", "HogwartsLegacy_Mentes" };
 
         const string SteamUri = "steam://rungameid/" + SteamAppId;
+        public const string SteamVerifyUri = "steam://validate/" + SteamAppId, EpicLibraryUri = "com.epicgames.launcher://store/library";
 
         /// <summary>A Windows „Telepített alkalmazások” listájában szereplő útvonal.</summary>
         static IEnumerable<string> UninstallLocations()

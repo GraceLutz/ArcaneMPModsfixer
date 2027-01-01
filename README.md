@@ -10,6 +10,7 @@ Not enough disk space for ...: needs 305 MB, 237 MB free in ...
 CF Error 3 (FailedToInitialize): Not initialized
 The local mod library (GetInstalledMods) didn't load in 60 s
 CF Error 1 (ApiError) [server unreachable]: Failed (serverUnreachable)
+ArcaneMP can't run on this copy of Hogwarts Legacy: 1 game function it needs wasn't found in it.
 ```
 
 **Letöltés:** [HogwartsLegacy-ModHibajavito.exe](https://github.com/GraceLutz/ArcaneMPModsfixer/raw/main/HogwartsLegacy-ModHibajavito.exe). Telepíteni nem kell. Windows 10 vagy 11 szükséges hozzá.
@@ -23,6 +24,7 @@ CF Error 1 (ApiError) [server unreachable]: Failed (serverUnreachable)
 3. Válaszd ki, hol jött a hiba:
    - **Az ArcaneMP szerveren:** a program kijavítja a modokat, és elindítja az ArcaneMP-t.
    - **Az alapjátékban (sztori):** félreteszi a modokat, elindítja a játékot, és kilépés után visszateszi őket. Addig hagyd nyitva a programot.
+   - **El sem indul az ArcaneMP:** ellenőrizteti a játék fájljait, majd elindítja az ArcaneMP-t.
 
 Ha a szerveren ezután is hibát kapsz, nyomd meg újra a gombot: ilyenkor a program a teljes javítást ajánlja fel.
 
@@ -67,6 +69,10 @@ Az első lépés előtt minden modot töröl, ugyanúgy, mint a **Minden mod tö
 3. Eltávolítja a `Hogwarts Legacy` mappát a Dokumentumok mappából.
 4. Leveszi az írásvédettséget a játék mappájáról.
 5. Elindítja az alapjátékot. Várd meg a shaderek betöltését, majd lépj ki belőle. Ezután a program visszateszi a játékállásaidat, és elindítja az ArcaneMP-t.
+
+### Automatikus javítás: el sem indul az ArcaneMP
+
+Erre az üzenetre való: „ArcaneMP can't run on this copy of Hogwarts Legacy”. Ez nem modhiba: az ArcaneMP nem ismerte fel a játék `HogwartsLegacy.exe` fájlját, mert az ArcaneMP vagy a játék elavult, vagy valami kicserélte a fájlt. Steames játéknál a program elindítja a fájlok ellenőrzését. Epicnél megnyitja a könyvtárat, és megmutatja, hová kell kattintani: **... > Kezelés > Ellenőrzés**. Utána elindítja az ArcaneMP-t, amely frissíti magát. Kiírja azt is, ha más program fájlja (például `dxgi.dll` vagy `UE4SS.dll`) van a játék exe-je mellett, de nem törli. A játékállások és a modok megmaradnak. Ha egyszerre sok játékosnál jelenik meg ez a hiba, a fájlellenőrzés nem segít: meg kell várni az ArcaneMP frissítését.
 
 ### Minden mod törlése
 

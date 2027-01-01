@@ -227,7 +227,7 @@ namespace ModHibajavito
             if (game == null) { Info(NoGameText, MessageBoxIcon.Warning); return; }
             DialogResult where = AskWhere();
             if (where == DialogResult.Cancel || !await CloseRunning()) return;
-            if (where == DialogResult.Yes) await FixForServer(); else await PlayBaseGame();
+            if (where == DialogResult.Yes) await FixForServer(); else if (where == DialogResult.Retry) await CheckGameFiles(); else await PlayBaseGame();
         }
 
         bool serverFixed;
@@ -307,6 +307,25 @@ namespace ModHibajavito
             Say("A CurseForge nem válaszol ennek a gépnek: " + string.Join(", ", silent), Bad);
             Info("A modok a CurseForge-ról töltődnek le, és az most nem válaszol ennek a gépnek:\n   " + string.Join("\n   ", silent) + "\n\nNézd meg az internetkapcsolatot, kapcsold ki a VPN-t, ha használsz, és indítsd újra a routert. A vírusirtó vagy a tűzfal is letilthatja. Ha minden más működik, lehet, hogy a CurseForge áll: várj pár percet.\n\nUtána nyomd meg újra az „Automatikus javítás” gombot. Az eddig letöltött modok megmaradnak.", MessageBoxIcon.Warning);
             return false;
+        }
+
+        async Task CheckGameFiles()
+        {
+            output.Clear();
+            for (int i = 1; i < steps.Length; i++) SetStep(i, State.Waiting);
+            Say("=== A JÁTÉK FÁJLJAINAK ELLENŐRZÉSE ===", Gold);
+            Say("Az ArcaneMP nem ismerte fel a játék HogwartsLegacy.exe fájlját. Ez nem modhiba.", Light);
+            string store = GameLocator.Store(game), what = store == "Steam" ? "A Steam most ellenőrzi és kijavítja a játék fájljait." : store == "Epic" ? "Most megnyílik az Epic Games Launcher. A Könyvtárban ezt csináld:\n\n1. Kattints a Hogwarts Legacynél a három pontra (...).\n2. Kezelés\n3. Ellenőrzés" : store == "Xbox" ? "Az Xbox alkalmazásban ezt csináld:\n\n1. Jobb kattintás a Hogwarts Legacyre, majd Kezelés.\n2. Fájlok\n3. Ellenőrzés és javítás" : "Ellenőriztesd a játék fájljait abban az indítóban, ahonnan a játék van (Steam: Tulajdonságok > Telepített fájlok > Ellenőrzés; Epic: ... > Kezelés > Ellenőrzés).";
+            List<string> foreign = await Task.Run(() => GameLocator.ForeignFiles(game));
+            if (foreign.Count > 0)
+            {
+                Say("Ezek nem a játék saját fájljai, és megzavarhatják az ArcaneMP-t: " + string.Join(", ", foreign.Select(f => ModReader.Anonymize(f, user))), Gold);
+                what += "\n\nEzek nem a játék saját fájljai, és megzavarhatják az ArcaneMP-t. Ha a hiba újra jön, tedd át őket máshová ebből a mappából:\n   " + string.Join("\n   ", foreign);
+            }
+            if (store == "Steam" || store == "Epic") Process.Start("explorer.exe", "\"" + (store == "Steam" ? GameLocator.SteamVerifyUri : GameLocator.EpicLibraryUri) + "\"");
+            if (MessageBox.Show(this, what + "\n\nHa a szerveren másoknál is most jelent meg ez a hiba, az ArcaneMP-nek kell frissülnie: nyomd meg a Mégse gombot, és próbáld később.\n\nA játékállásaid és a modjaid megmaradnak. Várd meg, amíg végez, utána nyomd meg az OK gombot. Ekkor a program elindítja az ArcaneMP-t, amely frissíti magát.", Title, MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
+            StartArcane();
+            Say("Várd meg, amíg az ArcaneMP frissíti magát. Ha ugyanez a hiba jön, az ArcaneMP-nek kell frissülnie a te játékverziódhoz: próbáld később, és kérdezd meg a szerveren, hogy másnál is ez van-e, akinek ugyanonnan van a játéka.", Light);
         }
 
         async Task DeleteMods()
@@ -389,11 +408,11 @@ namespace ModHibajavito
 
         DialogResult AskWhere()
         {
-            using (var f = new Form { Text = Title, Font = Font, BackColor = Bg, ForeColor = Light, AutoScaleMode = AutoScaleMode.Dpi, AutoScaleDimensions = new SizeF(96, 96), ClientSize = new Size(520, 232), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false, ShowIcon = false })
+            using (var f = new Form { Text = Title, Font = Font, BackColor = Bg, ForeColor = Light, AutoScaleMode = AutoScaleMode.Dpi, AutoScaleDimensions = new SizeF(96, 96), ClientSize = new Size(520, 312), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false, ShowIcon = false })
             {
-                Button server = BigChoice("Az ArcaneMP szerveren\nKijavítja a modokat, és elindítja az ArcaneMP-t.", DialogResult.Yes, 62), story = BigChoice("Az alapjátékban (sztori)\nFélreteszi a modokat, elindítja a játékot, és kilépés után visszateszi őket.", DialogResult.No, 142);
+                Button server = BigChoice("Az ArcaneMP szerveren\nKijavítja a modokat, és elindítja az ArcaneMP-t.", DialogResult.Yes, 62), story = BigChoice("Az alapjátékban (sztori)\nFélreteszi a modokat, elindítja a játékot, és kilépés után visszateszi őket.", DialogResult.No, 142), noStart = BigChoice("El sem indul az ArcaneMP\n„can't run on this copy of Hogwarts Legacy”: ellenőrizteti a játék fájljait.", DialogResult.Retry, 222);
                 f.Controls.Add(new Label { Text = "Hol jött a hiba?", AutoSize = true, Font = new Font("Segoe UI Semibold", 14f), ForeColor = Gold, Location = new Point(18, 16) });
-                f.Controls.Add(server); f.Controls.Add(story);
+                f.Controls.Add(server); f.Controls.Add(story); f.Controls.Add(noStart);
                 f.AcceptButton = server;
                 return f.ShowDialog(this);
             }

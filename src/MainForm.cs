@@ -315,13 +315,25 @@ namespace ModHibajavito
             for (int i = 1; i < steps.Length; i++) SetStep(i, State.Waiting);
             Say("=== A JÁTÉK FÁJLJAINAK ELLENŐRZÉSE ===", Gold);
             Say("Az ArcaneMP nem ismerte fel a játék HogwartsLegacy.exe fájlját. Ez nem modhiba.", Light);
-            string store = GameLocator.Store(game), what = store == "Steam" ? "A Steam most ellenőrzi és kijavítja a játék fájljait." : store == "Epic" ? "Most megnyílik az Epic Games Launcher. A Könyvtárban ezt csináld:\n\n1. Kattints a Hogwarts Legacynél a három pontra (...).\n2. Kezelés\n3. Ellenőrzés" : store == "Xbox" ? "Az Xbox alkalmazásban ezt csináld:\n\n1. Jobb kattintás a Hogwarts Legacyre, majd Kezelés.\n2. Fájlok\n3. Ellenőrzés és javítás" : "Ellenőriztesd a játék fájljait abban az indítóban, ahonnan a játék van (Steam: Tulajdonságok > Telepített fájlok > Ellenőrzés; Epic: ... > Kezelés > Ellenőrzés).";
             List<string> foreign = await Task.Run(() => GameLocator.ForeignFiles(game));
-            if (foreign.Count > 0)
+            if (foreign.Count > 0 && MessageBox.Show(this, "Ezeket egy másik program (például ReShade, UE4SS vagy akadásjavító) tette a játék exe-je mellé. Emiatt lehet, hogy nem indul az ArcaneMP:\n   " + string.Join("\n   ", foreign) + "\n\nFélretegyem őket? Nem törlöm, ide kerülnek:\n   " + GameLocator.ForeignDir(game) + "\n\nAz a program, amelyikhez tartoznak, addig nem működik a játékban, amíg vissza nem teszed őket.", Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
             {
-                Say("Ezek nem a játék saját fájljai, és megzavarhatják az ArcaneMP-t: " + string.Join(", ", foreign.Select(f => ModReader.Anonymize(f, user))), Gold);
-                what += "\n\nEzek nem a játék saját fájljai, és megzavarhatják az ArcaneMP-t. Ha a hiba újra jön, tedd át őket máshová ebből a mappából:\n   " + string.Join("\n   ", foreign);
+                try
+                {
+                    string dir = await Task.Run(() =>
+                    {
+                        try { return GameLocator.SetAsideForeign(game); }
+                        catch (UnauthorizedAccessException) { RunElevated(Program.ElevatedForeignSwitch); return GameLocator.ForeignDir(game); }
+                    });
+                    Say("✔ Félretéve: " + string.Join(", ", foreign.Select(Path.GetFileName)), Good);
+                    StartArcane();
+                    Say("Ha most elindul az ArcaneMP, ezek a fájlok okozták a hibát. Ha ugyanaz a hiba jön, válaszd újra ezt a lehetőséget: akkor a játék fájljainak ellenőrzése következik. Visszatenni innen tudod őket a Phoenix\\Binaries\\Win64 mappába: " + dir, Light);
+                }
+                catch (Exception e) when (GameLocator.IsFileError(e) || e is Win32Exception) { Say("✖ A fájlokat nem sikerült félretenni: " + ModReader.Anonymize(e.Message, user), Bad); }
+                return;
             }
+
+            string store = GameLocator.Store(game), what = store == "Steam" ? "A Steam most ellenőrzi és kijavítja a játék fájljait." : store == "Epic" ? "Most megnyílik az Epic Games Launcher. A Könyvtárban ezt csináld:\n\n1. Kattints a Hogwarts Legacynél a három pontra (...).\n2. Kezelés\n3. Ellenőrzés" : store == "Xbox" ? "Az Xbox alkalmazásban ezt csináld:\n\n1. Jobb kattintás a Hogwarts Legacyre, majd Kezelés.\n2. Fájlok\n3. Ellenőrzés és javítás" : "Ellenőriztesd a játék fájljait abban az indítóban, ahonnan a játék van (Steam: Tulajdonságok > Telepített fájlok > Ellenőrzés; Epic: ... > Kezelés > Ellenőrzés).";
             if (store == "Steam" || store == "Epic") Process.Start("explorer.exe", "\"" + (store == "Steam" ? GameLocator.SteamVerifyUri : GameLocator.EpicLibraryUri) + "\"");
             if (MessageBox.Show(this, what + "\n\nHa a szerveren másoknál is most jelent meg ez a hiba, az ArcaneMP-nek kell frissülnie: nyomd meg a Mégse gombot, és próbáld később.\n\nA játékállásaid és a modjaid megmaradnak. Várd meg, amíg végez, utána nyomd meg az OK gombot. Ekkor a program elindítja az ArcaneMP-t, amely frissíti magát.", Title, MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
             StartArcane();

@@ -72,7 +72,11 @@ Az első lépés előtt minden modot töröl, ugyanúgy, mint a **Minden mod tö
 
 ### Automatikus javítás: el sem indul az ArcaneMP
 
-Erre az üzenetre való: „ArcaneMP can't run on this copy of Hogwarts Legacy”. Ez nem modhiba: az ArcaneMP nem ismerte fel a játék `HogwartsLegacy.exe` fájlját, mert az ArcaneMP vagy a játék elavult, vagy valami kicserélte a fájlt. Steames játéknál a program elindítja a fájlok ellenőrzését. Epicnél megnyitja a könyvtárat, és megmutatja, hová kell kattintani: **... > Kezelés > Ellenőrzés**. Utána elindítja az ArcaneMP-t, amely frissíti magát. Kiírja azt is, ha más program fájlja (például `dxgi.dll` vagy `UE4SS.dll`) van a játék exe-je mellett, de nem törli. A játékállások és a modok megmaradnak. Ha egyszerre sok játékosnál jelenik meg ez a hiba, a fájlellenőrzés nem segít: meg kell várni az ArcaneMP frissítését.
+Erre az üzenetre való: „ArcaneMP can't run on this copy of Hogwarts Legacy”. Ez nem modhiba: az ArcaneMP nem ismerte fel a játék `HogwartsLegacy.exe` fájlját, mert egy másik program belenyúl a futó játékba, mert az ArcaneMP vagy a játék elavult, vagy mert valami kicserélte a fájlt.
+
+A program először megnézi, vannak-e más programok fájljai a játék exe-je mellett, például `version.dll` (akadásjavító), `dwmapi.dll` (UE4SS) vagy `dxgi.dll` (ReShade). Ha igen, rákérdez, átteszi őket a `Phoenix\ModFixer-SetAside` mappába, és elindítja az ArcaneMP-t. Semmit nem töröl; visszatenni a `Phoenix\Binaries\Win64` mappába kell őket.
+
+Ha nincs ilyen fájl, ellenőrizteti a játék fájljait. Steames játéknál elindítja az ellenőrzést. Epicnél megnyitja a könyvtárat, és megmutatja, hová kell kattintani: **... > Kezelés > Ellenőrzés**. Utána elindítja az ArcaneMP-t, amely frissíti magát. A játékállások és a modok megmaradnak. Ha egyszerre sok játékosnál jelenik meg ez a hiba, a fájlellenőrzés nem segít: meg kell várni az ArcaneMP frissítését.
 
 ### Minden mod törlése
 

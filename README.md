@@ -11,6 +11,7 @@ CF Error 3 (FailedToInitialize): Not initialized
 The local mod library (GetInstalledMods) didn't load in 60 s
 CF Error 1 (ApiError) [server unreachable]: Failed (serverUnreachable)
 ArcaneMP can't run on this copy of Hogwarts Legacy: 1 game function it needs wasn't found in it.
+CF Error 2 (FileSystemError): free-space check failed
 Failed to load JSON launcher config
 ```
 
@@ -58,6 +59,8 @@ Hogy legyen hely, törli a modok régi, fölösleges példányait: a régebbi le
 A `FailedToInitialize` hibát többnyire a Windows zsarolóprogram-védelme okozza, mert nem engedi, hogy az ArcaneMP a Dokumentumok mappába írjon. Ha be van kapcsolva, a program rákérdez, és rendszergazdai engedéllyel felveszi az engedélyezettek közé az ArcaneMP-t, a játékot és saját magát. A védelem bekapcsolva marad. Ha a Dokumentumok a OneDrive-ban van, és a OneDrive nem fut, elindítja.
 
 Az engedélyt itt vonhatod vissza: Windows biztonság > Vírus- és veszélyforrások elleni védelem > Zsarolóprogramok elleni védelem kezelése.
+
+A `FileSystemError` („free-space check failed”) hibánál az ArcaneMP nem fér hozzá a letöltések mappájához (`Dokumentumok\Hogwarts Legacy\Mods\87986`). Ez jogosultsági hiba, nem helyhiány. A program kipróbálja az írást, létrehozza a mappát, ha hiányzik, és ha kell, rendszergazdai engedéllyel írási jogot ad rá a felhasználódnak.
 
 A `serverUnreachable` hibánál a CurseForge nem válaszolt letöltés közben. A program megnézi, eléri-e a gép a CurseForge-ot. Ha igen, újraindítja az ArcaneMP-t, ha nem, kiírja, mit érdemes ellenőrizni. Az eddig letöltött modok megmaradnak, ezért ilyenkor teljes javítást sem ajánl.
 

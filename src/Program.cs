@@ -7,12 +7,12 @@ namespace ModHibajavito
 {
     static class Program
     {
-        public const string ElevatedSwitch = "--rendszergazda-javitas", ElevatedModsSwitch = "--rendszergazda-modok", ElevatedAllowSwitch = "--rendszergazda-engedely", ElevatedForeignSwitch = "--rendszergazda-idegen";
+        public const string ElevatedSwitch = "--rendszergazda-javitas", ElevatedModsSwitch = "--rendszergazda-modok", ElevatedAllowSwitch = "--rendszergazda-engedely", ElevatedForeignSwitch = "--rendszergazda-idegen", ElevatedAccessSwitch = "--rendszergazda-jog";
 
         [STAThread]
         static int Main(string[] args)
         {
-            if (args.Length == 3 && (args[0] == ElevatedSwitch || args[0] == ElevatedModsSwitch || args[0] == ElevatedForeignSwitch)) return RunElevated(args[0], args[1], args[2]);
+            if (args.Length == 3 && (args[0] == ElevatedSwitch || args[0] == ElevatedModsSwitch || args[0] == ElevatedForeignSwitch || args[0] == ElevatedAccessSwitch)) return RunElevated(args[0], args[1], args[2]);
             if (args.Length == 3 && args[0] == ElevatedAllowSwitch) return AllowPrograms(args[1], args[2]);
 
             Application.EnableVisualStyles();
@@ -28,6 +28,12 @@ namespace ModHibajavito
             {
                 if (!GameLocator.IsGameRoot(root)) return 2;
                 var game = new GameInstall { Root = root };
+                if (action == ElevatedAccessSwitch)
+                {
+                    string[] part = sid.Split('|');
+                    FileOps.GiveAccess(part[1], part[2], new SecurityIdentifier(part[0]));
+                    return 0;
+                }
                 if (action == ElevatedForeignSwitch) { GameLocator.SetAsideForeign(game); return 0; }
                 FileOps.EnsureModsFolder(game);
                 FileOps.GrantModify(game.Mods, new SecurityIdentifier(sid));
@@ -42,7 +48,7 @@ namespace ModHibajavito
             }
             catch (Exception e) when (GameLocator.IsFileError(e))
             {
-                MessageBox.Show(e.Message, "Hogwarts Legacy mod hibajavító", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (action != ElevatedAccessSwitch) MessageBox.Show(e.Message, "Hogwarts Legacy mod hibajavító", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return 1;
             }
         }

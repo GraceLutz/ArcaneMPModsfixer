@@ -21,6 +21,7 @@ namespace ModHibajavito
         public bool DiskFull;                                     // igaz, ha a legutóbbi próbálkozásnál elfogyott a hely
         public string LibraryError;                               // ki van töltve, ha a legutóbbi próbálkozásnál nem töltődött be a modkönyvtár, pl. CF Error 3 (FailedToInitialize)
         public string NetworkError;                               // ki van töltve, ha a legutóbbi próbálkozásnál nem volt elérhető a CurseForge
+        public string AccessError;                                // ki van töltve, ha a legutóbbi próbálkozásnál a CurseForge nem tudta használni a letöltések mappáját
         public List<SpaceNeed> NoSpace = new List<SpaceNeed>();   // letöltések, amelyek nem fértek el
     }
 
@@ -107,7 +108,7 @@ namespace ModHibajavito
         static void ReadAttempt(string line, LogResult r)
         {
             bool full = Regex.IsMatch(line, @"disk space|not enough space|no space", RegexOptions.IgnoreCase);
-            if (!full && Regex.IsMatch(line, @"mod-sync begin|ApplyModConfig returned", RegexOptions.IgnoreCase)) { r.DiskFull = false; r.NoSpace.Clear(); r.LibraryError = null; r.NetworkError = null; } // új próbálkozás kezdődik, vagy ez már túljutott a letöltésen
+            if (!full && Regex.IsMatch(line, @"mod-sync begin|ApplyModConfig returned", RegexOptions.IgnoreCase)) { r.DiskFull = false; r.NoSpace.Clear(); r.LibraryError = null; r.NetworkError = null; r.AccessError = null; } // új próbálkozás kezdődik, vagy ez már túljutott a letöltésen
             if (Regex.IsMatch(line, @"FailedToInitialize|mod library|GetInstalledMods", RegexOptions.IgnoreCase))
             {
                 Match code = Regex.Match(line, @"CF Error \d+ \(\w+\)");
@@ -118,6 +119,7 @@ namespace ModHibajavito
                 Match code = Regex.Match(line, @"CF Error \d+ \(\w+\)");
                 r.NetworkError = code.Success ? code.Value + ", serverUnreachable" : r.NetworkError ?? "serverUnreachable";
             }
+            if (Regex.IsMatch(line, @"free-space check failed|\(FileSystemError\)", RegexOptions.IgnoreCase)) r.AccessError = "CF Error 2 (FileSystemError)";
             if (!full) return;
             r.DiskFull = true;
             foreach (Match m in NoRoom.Matches(line))
@@ -203,6 +205,8 @@ namespace ModHibajavito
             catch (Exception e) when (GameLocator.IsFileError(e)) { logError = e.Message; }
 
             if (ArcaneLocator.GarbledPath(arcaneDir, Encoding.Default)) sb.AppendLine("FIGYELEM: az ArcaneMP nem indul el ebből a mappából, mert az útvonalában olyan betű van (például ő vagy ű), amit nem tud kezelni: " + arcaneDir + ". Az automatikus javítás átteszi ide: C:\\ArcaneMP.");
+            List<string> denied = user.MustBeWritable.Select(FileOps.Unwritable).Where(x => x != null).Distinct().ToList();
+            if (denied.Count > 0) sb.AppendLine("FIGYELEM: a Windows vagy egy vírusirtó nem engedi, hogy ez a program ide írjon: " + string.Join(", ", denied) + ". Az automatikus javítás megpróbálja rendbe tenni.");
             List<string> broken = new List<string>();
             try { broken = ArcaneLocator.BrokenConfigs(arcaneDir); }
             catch (Exception e) when (GameLocator.IsFileError(e)) { }
@@ -214,7 +218,7 @@ namespace ModHibajavito
             else
             {
                 sb.AppendLine("Napló: " + log.File);
-                sb.AppendLine("Utolsó hibakód: " + (log.DiskFull ? "nincs elég szabad hely" : log.LibraryError ?? log.NetworkError ?? log.ErrorCode ?? "nincs a naplóban"));
+                sb.AppendLine("Utolsó hibakód: " + (log.DiskFull ? "nincs elég szabad hely" : log.LibraryError ?? log.AccessError ?? log.NetworkError ?? log.ErrorCode ?? "nincs a naplóban"));
                 string hint = Explain(log, blocked.Count > 0);
                 if (hint != null) sb.AppendLine("Jelentése: " + hint);
                 sb.AppendLine();
@@ -275,6 +279,7 @@ namespace ModHibajavito
             Func<string, bool> has = p => Regex.IsMatch(all, p, RegexOptions.IgnoreCase);
             if (log.DiskFull) return "betelt a meghajtó, ezért egy modot nem lehetett letölteni. Az automatikus javítás törli a modok régi példányait, hogy legyen hely.";
             if (log.LibraryError != null) return blocked ? "nem töltődött be a modkönyvtár, valószínűleg azért, mert a Windows zsarolóprogram-védelme nem engedi, hogy az ArcaneMP a Dokumentumok mappába írjon. Az automatikus javítás felveszi az ArcaneMP-t az engedélyezett programok közé." : "nem töltődött be a modkönyvtár, ezért az ArcaneMP egyetlen modot sem tudott ellenőrizni. Az automatikus javítás újraindítja az ArcaneMP-t. Ha a hiba visszajön, a teljes javítás alaphelyzetbe állítja a modkezelőt.";
+            if (log.AccessError != null) return "az ArcaneMP nem fér hozzá ahhoz a mappához, ahová a modokat letölti (Dokumentumok\\Hogwarts Legacy\\Mods). Ez jogosultsági hiba, nem helyhiány. Az automatikus javítás létrehozza a mappát, és rendbe teszi a jogosultságot.";
             if (log.NetworkError != null) return "nem válaszolt a CurseForge, ezért megszakadt a letöltés. Az eddig letöltött modok megmaradnak: csatlakozz újra, és csak a hiányzók töltődnek le.";
             if (has(@"unstage queue|mods to remove on the next start")) return "az ArcaneMP nem tudta kiírni az eltávolítandó modok listáját.";
             if (log.Blocked.Count > 0 && has(@"is open in")) return "az ArcaneMP még nyitva tartotta a modok fájljait, ezért félbemaradt a cseréjük. Az automatikus javítás bezárja az ArcaneMP-t, és pótolja ezeket a modokat.";

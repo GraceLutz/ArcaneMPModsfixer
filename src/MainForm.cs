@@ -245,6 +245,7 @@ namespace ModHibajavito
 
             await AllowInProtection();
             StartOneDrive();
+            await EnsureAccess("");
             await DeleteOldMods(log);
             StagePlan plan = await Task.Run(() => ModStager.Plan(log, user, game));
             List<string> strays = await Task.Run(() => GameLocator.StrayModsFolders(game));
@@ -273,6 +274,25 @@ namespace ModHibajavito
         bool protectionAsked;
 
         /// <summary>Ha be van kapcsolva a zsarolóprogram-védelem, engedélyezteti, hogy az ArcaneMP a Dokumentumok mappába írjon. Előbb rákérdez.</summary>
+        async Task<bool> EnsureAccess(string nothingChanged)
+        {
+            Func<List<string>> check = () => user.MustBeWritable.Select(FileOps.Unwritable).Where(d => d != null).Distinct().ToList();
+            List<string> denied = await Task.Run(check);
+            if (denied.Count > 0)
+            {
+                Say("Ide nem lehet írni, javítom a jogosultságot: " + ModReader.Anonymize(string.Join(", ", denied), user), Gold);
+                try { await Task.Run(() => RunElevated(Program.ElevatedAccessSwitch, WindowsIdentity.GetCurrent().User.Value + "|" + user.ModCache + "|" + user.BackupRoot)); }
+                catch (Exception e) when (GameLocator.IsFileError(e) || e is Win32Exception) { }
+                denied = await Task.Run(check);
+            }
+            if (denied.Count == 0)
+                try { Directory.CreateDirectory(user.ModCache); Say("✔ A letöltések mappája megvan, és írható.", Good); return true; }
+                catch (Exception e) when (GameLocator.IsFileError(e)) { denied.Add(user.ModCache); }
+            Say("✖ Ide továbbra sem lehet írni: " + ModReader.Anonymize(string.Join(", ", denied), user), Bad);
+            Info(nothingChanged + "Valami továbbra is tiltja, hogy ide írjak:\n   " + string.Join("\n   ", denied) + "\n\n1. Zárd be ezt a programot, indítsd el újra, és ismételd meg a javítást. Az új engedély csak az utána elindított programokra érvényes.\n2. Ha megint ezt az üzenetet kapod, nyisd meg: Windows biztonság > Védelmi előzmények. Ott látszik, melyik programot tiltotta le, és ott engedélyezni is tudod.\n3. Ha más vírusirtód van, keresd meg benne a zsarolóprogram- vagy mappavédelmet, és engedélyezd az ArcaneMP-t és ezt a programot.", MessageBoxIcon.Warning);
+            return false;
+        }
+
         async Task AllowInProtection()
         {
             List<string> blocked = FolderProtection.Blocked(game, arcaneDir);
@@ -546,8 +566,7 @@ namespace ModHibajavito
             if (game == null) { Info(NoGameText, MessageBoxIcon.Warning); return; }
             if (!await CloseRunning()) return;
             if (!protectionAsked) await AllowInProtection();
-            try { if (Directory.Exists(user.DocumentsGame)) FileOps.ProbeWrite(user.DocumentsGame); } // a javítás nem állhat meg úgy, hogy a mappáknak csak a fele van áthelyezve
-            catch (Exception e) when (GameLocator.IsFileError(e)) { Info("Ez a program nem tud írni ebbe a mappába, ezért a teljes javítás félúton megállna:\n" + user.DocumentsGame + "\n\nSemmit nem módosítottam. Zárd be ezt a programot, indítsd el újra, és ismételd meg a javítást. Ha megint ezt az üzenetet kapod, a zsarolóprogram-védelem vagy a vírusirtó tiltja le.", MessageBoxIcon.Warning); return; }
+            if (!await EnsureAccess("Semmit nem módosítottam.\n\n")) return;
 
             var backup = BackupSet.New(user);
             List<string> strays = await Task.Run(() => GameLocator.StrayModsFolders(game));
@@ -576,6 +595,7 @@ namespace ModHibajavito
             if (!await Step(1, () => MoveAway(user.AppDataGame, backup.AppData))) return;
             if (!await Step(2, () => PrepareMods(new List<string>(), null))) return;
             if (!await Step(3, () => MoveAway(user.DocumentsGame, backup.Documents))) return;
+            await EnsureAccess("");
             if (!await Step(4, () => ClearAttributes())) return;
             if (Directory.Exists(backup.Dir)) File.WriteAllText(Path.Combine(backup.Dir, "modhiba-jelentes.txt"), report, new System.Text.UTF8Encoding(true));
             await FirstLaunch(backup);

@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
@@ -364,6 +366,32 @@ namespace ModHibajavito
             return broken.Select(Path.GetFileName).ToList();
         }
 
+        /// <summary>Igaz, ha az indító elrontja ezt az útvonalat: minden betűt egy bájtra vág, így az „ő”-ből „Q” lesz. Ilyenkor nem tudja létrehozni a naplóját, és „Failed to load JSON launcher config” hibával leáll.</summary>
+        public static bool GarbledPath(string dir, System.Text.Encoding ansi)
+        {
+            return dir != null && ansi.GetString(dir.Select(c => (byte)c).ToArray()) != dir;
+        }
+
+        public static string NewHome(IEnumerable<string> parents)
+        {
+            return parents.SelectMany(p => new[] { "ArcaneMP", "ArcaneMP-2", "ArcaneMP-3" }.Select(n => Path.Combine(p, n))).FirstOrDefault(d => !Directory.Exists(d) && !File.Exists(d));
+        }
+
+        /// <summary>Áthelyezi a kliens mappáját egy rövid, ékezet nélküli helyre. Az új mappát adja vissza.</summary>
+        public static string MoveClient(string dir, string target)
+        {
+            FileOps.MoveFolder(dir, target);
+            return target;
+        }
+
+        public static void DesktopIcon(string dir)
+        {
+            var link = (IShellLink)new ShellLink();
+            link.SetPath(Path.Combine(dir, Launcher));
+            link.SetWorkingDirectory(dir);
+            ((IPersistFile)link).Save(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "ArcaneMP.lnk"), true);
+        }
+
         static bool IsJsonObject(string file)
         {
             string text;
@@ -458,6 +486,32 @@ namespace ModHibajavito
                 catch (Exception e) when (GameLocator.IsFileError(e)) { }
             }
         }
+    }
+
+    [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+    class ShellLink { }
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214F9-0000-0000-C000-000000000046")]
+    interface IShellLink
+    {
+        void GetPath(IntPtr file, int max, IntPtr data, uint flags);
+        void GetIDList(out IntPtr list);
+        void SetIDList(IntPtr list);
+        void GetDescription(IntPtr name, int max);
+        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string name);
+        void GetWorkingDirectory(IntPtr dir, int max);
+        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string dir);
+        void GetArguments(IntPtr args, int max);
+        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string args);
+        void GetHotkey(out short key);
+        void SetHotkey(short key);
+        void GetShowCmd(out int show);
+        void SetShowCmd(int show);
+        void GetIconLocation(IntPtr path, int max, out int icon);
+        void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string path, int icon);
+        void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path, uint reserved);
+        void Resolve(IntPtr window, uint flags);
+        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string file);
     }
 
     /// <summary>A Windows több helyen megjegyzi a korábban elindított programok útvonalát; ezekből keres vissza egy exe-t.</summary>

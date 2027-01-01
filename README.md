@@ -75,6 +75,8 @@ Az első lépés előtt minden modot töröl, ugyanúgy, mint a **Minden mod tö
 
 **„Failed to load JSON launcher config”:** üres vagy sérült az ArcaneMP saját beállításfájlja, az `ArcaneMPLauncher.exe` melletti `ArcaneMP_launcher.json`. Ezt minden automatikus javítás megnézi, mielőtt elindítja az ArcaneMP-t: a sérült fájlt átnevezi (`.hibas-…`), az ArcaneMP pedig újat készít. Kézzel: töröld ezt a fájlt, és indítsd el az ArcaneMP-t.
 
+Ugyanez az üzenet jön akkor is, ha az ArcaneMP útvonalában **ő** vagy **ű** betű van (például a Windows-felhasználónévben), mert az indító ezt nem tudja kezelni. Ilyenkor a program rákérdez, átteszi az ArcaneMP-t a `C:\ArcaneMP` mappába, és ikont tesz az asztalra.
+
 **„ArcaneMP can't run on this copy of Hogwarts Legacy”:** ez nem modhiba: az ArcaneMP nem ismerte fel a játék `HogwartsLegacy.exe` fájlját, mert egy másik program belenyúl a futó játékba, mert az ArcaneMP vagy a játék elavult, vagy mert valami kicserélte a fájlt.
 
 A program először megnézi, vannak-e más programok fájljai a játék exe-je mellett, például `version.dll` (akadásjavító), `dwmapi.dll` (UE4SS) vagy `dxgi.dll` (ReShade). Ha igen, rákérdez, átteszi őket a `Phoenix\ModFixer-SetAside` mappába, és elindítja az ArcaneMP-t. Semmit nem töröl; visszatenni a `Phoenix\Binaries\Win64` mappába kell őket.

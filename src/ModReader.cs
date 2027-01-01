@@ -202,6 +202,7 @@ namespace ModHibajavito
             try { log = ReadLogs(arcaneDir); }
             catch (Exception e) when (GameLocator.IsFileError(e)) { logError = e.Message; }
 
+            if (ArcaneLocator.GarbledPath(arcaneDir, Encoding.Default)) sb.AppendLine("FIGYELEM: az ArcaneMP nem indul el ebből a mappából, mert az útvonalában olyan betű van (például ő vagy ű), amit nem tud kezelni: " + arcaneDir + ". Az automatikus javítás átteszi ide: C:\\ArcaneMP.");
             List<string> broken = new List<string>();
             try { broken = ArcaneLocator.BrokenConfigs(arcaneDir); }
             catch (Exception e) when (GameLocator.IsFileError(e)) { }

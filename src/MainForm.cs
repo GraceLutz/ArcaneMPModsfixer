@@ -313,7 +313,7 @@ namespace ModHibajavito
         {
             output.Clear();
             for (int i = 1; i < steps.Length; i++) SetStep(i, State.Waiting);
-            if (await Task.Run(() => ArcaneLocator.BrokenConfigs(arcaneDir).Count) > 0) { StartArcane(); return; } // a hibát a beállításfájl okozza, a játékot nem kell ellenőrizni
+            if (ArcaneLocator.GarbledPath(arcaneDir, System.Text.Encoding.Default) || await Task.Run(() => ArcaneLocator.BrokenConfigs(arcaneDir).Count) > 0) { StartArcane(); return; } // a hibát a beállításfájl okozza, a játékot nem kell ellenőrizni
             Say("=== A JÁTÉK FÁJLJAINAK ELLENŐRZÉSE ===", Gold);
             Say("Az ArcaneMP nem ismerte fel a játék HogwartsLegacy.exe fájlját. Ez nem modhiba.", Light);
             List<string> foreign = await Task.Run(() => GameLocator.ForeignFiles(game));
@@ -451,9 +451,26 @@ namespace ModHibajavito
             catch (Exception e) when (GameLocator.IsFileError(e)) { Say("✖ Az ArcaneMP sérült beállításfájlját nem sikerült félretenni, töröld kézzel: " + Path.Combine(arcaneDir, "ArcaneMP_launcher.json"), Bad); }
         }
 
+        void LeaveGarbledPath()
+        {
+            if (!ArcaneLocator.GarbledPath(arcaneDir, System.Text.Encoding.Default)) return;
+            string target = ArcaneLocator.NewHome(new[] { Path.GetPathRoot(Environment.SystemDirectory) });
+            if (target == null || MessageBox.Show(this, "Az ArcaneMP nem tud elindulni ebből a mappából, mert az útvonalában olyan betű van (például ő vagy ű), amit nem tud kezelni:\n   " + arcaneDir + "\n\nÁttegyem egy egyszerű nevű mappába?\n   " + target + "\n\nSemmi nem törlődik. Az asztalra kerül egy ArcaneMP ikon, ezután azzal indítsd.", Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            try { SetArcane(ArcaneLocator.MoveClient(arcaneDir, target)); }
+            catch (Exception e) when (GameLocator.IsFileError(e))
+            {
+                Say("✖ Az ArcaneMP-t nem sikerült áthelyezni: " + ModReader.Anonymize(e.Message, user), Bad);
+                Say("Zárd be az ArcaneMP-t, tedd át kézzel ezt a mappát ide: C:\\ArcaneMP, és ott indítsd el az ArcaneMPLauncher.exe-t: " + arcaneDir, Bad);
+                return;
+            }
+            try { ArcaneLocator.DesktopIcon(target); Say("✔ Az ArcaneMP új helye: " + target + ". Ezután az asztalon lévő ArcaneMP ikonnal indítsd.", Good); }
+            catch (Exception) { Say("✔ Az ArcaneMP új helye: " + Path.Combine(target, "ArcaneMPLauncher.exe"), Good); }
+        }
+
         void StartArcane()
         {
             RepairConfig();
+            LeaveGarbledPath();
             try
             {
                 if (arcaneDir == null) { Say("Most indítsd el az ArcaneMP-t, és csatlakozz a szerverre.", Good); return; }
